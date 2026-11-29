@@ -383,7 +383,11 @@ const RecordingsPage = () => {
     }
 
     const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
-    const items = [...selectedItems];
+    // The dialog can retry (it stays open on partial failure, re-invoking this
+    // same callback), so the pending set is operation-local and shrinks to the
+    // still-failing ids after each attempt — a retry never resubmits an id that
+    // already deleted.
+    let pending = [...selectedItems];
 
     const reloadList = () => {
       // Reset the cursor with the results, or the next scroll would ask for a
@@ -397,7 +401,7 @@ const RecordingsPage = () => {
     };
 
     await confirm({
-      title: `Delete ${items.length} item${items.length === 1 ? '' : 's'}?`,
+      title: `Delete ${pending.length} item${pending.length === 1 ? '' : 's'}?`,
       message: 'This cannot be undone.',
       confirmText: 'Delete',
       busyText: 'Deleting…',
@@ -405,24 +409,26 @@ const RecordingsPage = () => {
       onConfirm: async () => {
         // Delete each item independently and report a partial failure rather
         // than aborting the whole batch on the first rejection.
+        const batch = pending;
         const results = await Promise.allSettled(
-          items.map((itemId) => apiClient.delete(`${endpoint}${itemId}`))
+          batch.map((itemId) => apiClient.delete(`${endpoint}${itemId}`))
         );
-        const failedIds = items.filter((_, i) => results[i].status === 'rejected');
-        const deleted = items.length - failedIds.length;
+        const failedIds = batch.filter((_, i) => results[i].status === 'rejected');
+        const deleted = batch.length - failedIds.length;
 
         // Reconcile the UI with what actually happened BEFORE possibly
-        // reporting a failure: drop the deleted rows and keep only the ones
-        // that still need removing selected, so "try again" doesn't re-submit
-        // items that are already gone.
+        // reporting a failure: drop the deleted rows, narrow the pending set to
+        // the still-failing ids, and keep only those selected — so a retry
+        // never re-submits an item that already deleted.
         if (deleted > 0) reloadList();
         setSelectAll(false);
         setSelectedItems(failedIds);
+        pending = failedIds;
 
         if (failedIds.length > 0) {
-          logger.error('Batch delete: %d of %d failed', failedIds.length, items.length);
+          logger.error('Batch delete: %d of %d failed', failedIds.length, batch.length);
           throw new Error(
-            `${deleted}/${items.length} deleted — ${failedIds.length} could not be removed. ` +
+            `${deleted}/${batch.length} deleted — ${failedIds.length} could not be removed. ` +
             'Close this and try the remaining items again.'
           );
         }
