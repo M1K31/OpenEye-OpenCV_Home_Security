@@ -385,7 +385,18 @@ const RecordingsPage = () => {
     const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
     const items = [...selectedItems];
 
-    const ok = await confirm({
+    const reloadList = () => {
+      // Reset the cursor with the results, or the next scroll would ask for a
+      // page past the (now shorter) list and skip page 2.
+      setCurrentPage(1);
+      if (activeTab === 'videos') {
+        loadRecordings(true);
+      } else {
+        loadSnapshots(true);
+      }
+    };
+
+    await confirm({
       title: `Delete ${items.length} item${items.length === 1 ? '' : 's'}?`,
       message: 'This cannot be undone.',
       confirmText: 'Delete',
@@ -397,27 +408,26 @@ const RecordingsPage = () => {
         const results = await Promise.allSettled(
           items.map((itemId) => apiClient.delete(`${endpoint}${itemId}`))
         );
-        const failed = results.filter((r) => r.status === 'rejected').length;
-        if (failed > 0) {
-          logger.error('Batch delete: %d of %d failed', failed, items.length);
-          const deleted = items.length - failed;
+        const failedIds = items.filter((_, i) => results[i].status === 'rejected');
+        const deleted = items.length - failedIds.length;
+
+        // Reconcile the UI with what actually happened BEFORE possibly
+        // reporting a failure: drop the deleted rows and keep only the ones
+        // that still need removing selected, so "try again" doesn't re-submit
+        // items that are already gone.
+        if (deleted > 0) reloadList();
+        setSelectAll(false);
+        setSelectedItems(failedIds);
+
+        if (failedIds.length > 0) {
+          logger.error('Batch delete: %d of %d failed', failedIds.length, items.length);
           throw new Error(
-            `${deleted}/${items.length} deleted — ${failed} could not be removed. ` +
+            `${deleted}/${items.length} deleted — ${failedIds.length} could not be removed. ` +
             'Close this and try the remaining items again.'
           );
         }
       },
     });
-    if (!ok) return;
-
-    // Succeeded: reload and clear the selection.
-    if (activeTab === 'videos') {
-      loadRecordings(true);
-    } else {
-      loadSnapshots(true);
-    }
-    setSelectedItems([]);
-    setSelectAll(false);
   };
 
   const batchExportZip = async () => {

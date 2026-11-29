@@ -44,15 +44,30 @@ const Modal = ({
   const trapFocus = useCallback((e) => {
     if (!modalRef.current || e.key !== 'Tab') return;
 
+    // Exclude disabled controls: while an async confirm is in flight both
+    // buttons are disabled, and a disabled control cannot hold focus. If they
+    // stayed in the list the first/last endpoints would be unfocusable and Tab
+    // would slip past the trap out to the page behind.
     const focusableElements = modalRef.current.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      'button:not([disabled]), [href], input:not([disabled]), ' +
+      'select:not([disabled]), textarea:not([disabled]), ' +
+      '[tabindex]:not([tabindex="-1"])'
     );
+
+    if (focusableElements.length === 0) {
+      // Nothing inside can take focus (e.g. every button disabled). Keep focus
+      // on the dialog itself rather than letting Tab wander into the page.
+      e.preventDefault();
+      modalRef.current.focus();
+      return;
+    }
+
     const firstElement = focusableElements[0];
     const lastElement = focusableElements[focusableElements.length - 1];
 
     if (e.shiftKey) {
       // Shift + Tab
-      if (document.activeElement === firstElement) {
+      if (document.activeElement === firstElement || document.activeElement === modalRef.current) {
         e.preventDefault();
         lastElement.focus();
       }
@@ -73,39 +88,40 @@ const Modal = ({
     trapFocus(e);
   }, [closeOnEscape, onClose, trapFocus]);
 
-  // Focus management
+  // Focus capture/restore and body scroll lock — bound to open/close only.
+  //
+  // Kept separate from the keyboard listener below so it does NOT rerun when
+  // handleKeyDown changes identity (e.g. when `closeOnEscape` flips while a
+  // confirm is busy). If it reran mid-open it would overwrite previousFocusRef
+  // with a control inside the dialog, and closing could no longer return focus
+  // to the element that opened it.
   useEffect(() => {
-    if (isOpen) {
-      // Save current focus
-      previousFocusRef.current = document.activeElement;
-      
-      // Focus modal
-      setTimeout(() => {
-        modalRef.current?.focus();
-      }, 100); // Delay for animation
-      
-      // Prevent body scroll
-      document.body.style.overflow = 'hidden';
-      
-      // Add keyboard listener
-      document.addEventListener('keydown', handleKeyDown);
-    } else {
-      // Restore focus
-      if (previousFocusRef.current && previousFocusRef.current.focus) {
-        previousFocusRef.current.focus();
-      }
-      
-      // Restore body scroll
-      document.body.style.overflow = '';
-      
-      // Remove keyboard listener
-      document.removeEventListener('keydown', handleKeyDown);
-    }
+    if (!isOpen) return undefined;
+
+    // Remember where focus came from, so it can go back there on close.
+    previousFocusRef.current = document.activeElement;
+
+    const focusTimer = setTimeout(() => {
+      modalRef.current?.focus();
+    }, 100); // Delay for animation
+
+    document.body.style.overflow = 'hidden';
 
     return () => {
+      clearTimeout(focusTimer);
       document.body.style.overflow = '';
-      document.removeEventListener('keydown', handleKeyDown);
+      const returnTo = previousFocusRef.current;
+      if (returnTo && typeof returnTo.focus === 'function') {
+        returnTo.focus();
+      }
     };
+  }, [isOpen]);
+
+  // Keyboard handling (Escape + focus trap) — rebinds when the handler changes.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleKeyDown]);
 
   // Handle backdrop click

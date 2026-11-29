@@ -18,6 +18,17 @@ const VENDOR_LABELS = {
 
 const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
   const confirm = useConfirm();
+  // The window-level PTZ shortcuts (arrows/Home) must not drive the camera
+  // while a confirmation dialog is open on top of the studio.
+  const confirmOpenRef = useRef(false);
+  const askConfirm = useCallback(async (opts) => {
+    confirmOpenRef.current = true;
+    try {
+      return await confirm(opts);
+    } finally {
+      confirmOpenRef.current = false;
+    }
+  }, [confirm]);
   const [activeTab, setActiveTab] = useState('manual');
   const [isConnected, setIsConnected] = useState(false);
   const [connecting, setConnecting] = useState(true);
@@ -372,6 +383,7 @@ const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
   // Keyboard shortcuts while PTZ Studio is open (Arrow keys, Home, +/-)
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (confirmOpenRef.current) return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if (e.key === 'ArrowUp') {
@@ -421,7 +433,7 @@ const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
   };
 
   const handleDeletePreset = async (presetId, presetName) => {
-    if (!(await confirm({
+    if (!(await askConfirm({
       title: 'Delete preset?',
       message: `Delete preset "${presetName}"? This cannot be undone.`,
       confirmText: 'Delete',
@@ -505,7 +517,7 @@ const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
   };
 
   const handleDeletePattern = async (patternId, patternName) => {
-    if (!(await confirm({
+    if (!(await askConfirm({
       title: 'Delete patrol pattern?',
       message: `Delete patrol pattern "${patternName}"? This cannot be undone.`,
       confirmText: 'Delete',

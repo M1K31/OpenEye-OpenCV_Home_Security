@@ -21,6 +21,10 @@ import './EventDetailModal.css';
 const EventDetailModal = ({ event, onClose, onDelete }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
+  // While the delete confirmation is open it owns Escape. Without this, the one
+  // Escape press reaches this modal's own document listener too and closes the
+  // event detail along with the confirmation.
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
@@ -74,12 +78,15 @@ const EventDetailModal = ({ event, onClose, onDelete }) => {
   };
 
   const handleDelete = async () => {
-    if (!(await confirm({
+    setConfirmOpen(true);
+    const ok = await confirm({
       title: 'Delete this event?',
       message: 'Are you sure you want to delete this event? This action cannot be undone.',
       confirmText: 'Delete',
       variant: 'danger',
-    }))) {
+    });
+    setConfirmOpen(false);
+    if (!ok) {
       return;
     }
 
@@ -165,7 +172,7 @@ const EventDetailModal = ({ event, onClose, onDelete }) => {
 
   // it and have no way to dismiss it.
 
-  useEscapeToClose(onClose);
+  useEscapeToClose(onClose, !confirmOpen);
 
   const { dialogRef, dialogProps } = useDialogA11y(true, 'event-detail-title');
 
