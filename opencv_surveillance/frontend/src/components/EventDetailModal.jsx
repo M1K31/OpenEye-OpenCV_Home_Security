@@ -4,6 +4,7 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { useNavigate } from 'react-router-dom';
 import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
+import { useConfirm } from '../context/ConfirmContext';
 import Button from './universal/Button';
 import './Modal.css';
 import './EventDetailModal.css';
@@ -19,6 +20,7 @@ import './EventDetailModal.css';
  */
 const EventDetailModal = ({ event, onClose, onDelete }) => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
@@ -72,7 +74,12 @@ const EventDetailModal = ({ event, onClose, onDelete }) => {
   };
 
   const handleDelete = async () => {
-    if (!confirm('Are you sure you want to delete this event? This action cannot be undone.')) {
+    if (!(await confirm({
+      title: 'Delete this event?',
+      message: 'Are you sure you want to delete this event? This action cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
 

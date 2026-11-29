@@ -34,6 +34,7 @@ const Modal = ({
   showCloseButton = true,
   closeOnBackdropClick = true,
   closeOnEscape = true,
+  closeLabel = 'Close modal',
   footer = null
 }) => {
   const modalRef = useRef(null);
@@ -134,6 +135,7 @@ const Modal = ({
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="modal-title"
         aria-describedby="modal-description"
       >
@@ -148,7 +150,7 @@ const Modal = ({
             <button
               className="modal-close"
               onClick={onClose}
-              aria-label="Close modal"
+              aria-label={closeLabel}
               type="button"
             >
               ×
@@ -173,40 +175,71 @@ const Modal = ({
 };
 
 /**
- * Confirmation Modal - Quick confirmation dialog
+ * Confirmation Modal - presentational confirm/cancel dialog.
+ *
+ * This is a controlled, presentational component: it renders the message and
+ * the two buttons, and reports clicks through `onConfirm` / `onClose`. It does
+ * not own the pending/error state — the caller (usually the `ConfirmProvider`)
+ * drives `busy` and `error` so one dialog can both ask and then report progress.
+ *
+ * While `busy` is true the dialog cannot be dismissed (Escape and backdrop are
+ * disabled, both buttons disabled), so an in-flight destructive action can't be
+ * abandoned half-way, and `error` renders in a live region for retry.
+ *
+ * @param {boolean}  busy        an async confirm is in flight
+ * @param {string}   busyText    label shown on the confirm button while busy
+ * @param {string}   error       message to show in the dialog's alert region
  */
-export const ConfirmModal = ({ 
-  isOpen, 
-  onClose, 
-  onConfirm, 
+export const ConfirmModal = ({
+  isOpen,
+  onClose,
+  onConfirm,
   title = 'Confirm Action',
   message,
   confirmText = 'Confirm',
   cancelText = 'Cancel',
-  variant = 'primary' // 'primary', 'danger'
+  variant = 'primary', // 'primary', 'danger'
+  busy = false,
+  busyText = 'Working…',
+  error = null,
 }) => {
-  const handleConfirm = () => {
-    onConfirm();
-    onClose();
-  };
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm">
-      <p style={{ marginBottom: '24px' }}>{message}</p>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      size="sm"
+      showCloseButton={false}
+      closeOnBackdropClick={!busy}
+      closeOnEscape={!busy}
+    >
+      <p style={{ marginBottom: error ? '12px' : '24px' }}>{message}</p>
+      {error && (
+        <p
+          role="alert"
+          className="confirm-error"
+          style={{ marginBottom: '24px', color: 'var(--color-error)', fontWeight: 500 }}
+        >
+          {error}
+        </p>
+      )}
       <div className="modal-footer">
         <button
           className="btn btn-secondary"
           onClick={onClose}
           type="button"
+          disabled={busy}
         >
           {cancelText}
         </button>
         <button
           className={`btn btn-${variant}`}
-          onClick={handleConfirm}
+          onClick={onConfirm}
           type="button"
+          disabled={busy}
+          aria-busy={busy || undefined}
         >
-          {confirmText}
+          {busy ? busyText : confirmText}
         </button>
       </div>
     </Modal>

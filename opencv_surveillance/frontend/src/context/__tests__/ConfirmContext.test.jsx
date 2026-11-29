@@ -1,0 +1,123 @@
+// Copyright (c) 2025 Mikel Smart
+// This file is part of OpenEye-OpenCV_Home_Security
+//
+// The one shared confirm dialog replaces ~19 native window.confirm() prompts.
+// These tests pin the behaviour the call sites rely on: an awaited boolean that
+// is true only on confirm, a named title/message, a danger default, and — for
+// destructive actions that own their own network call — an in-flight state that
+// disables both buttons and surfaces a failure inline for retry instead of
+// resolving.
+
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import {
+  render, screen, cleanup, fireEvent, waitFor, act,
+} from '@testing-library/react';
+import React, { useState } from 'react';
+import { ConfirmProvider, useConfirm } from '../ConfirmContext';
+
+afterEach(cleanup);
+
+function Harness({ options }) {
+  const confirm = useConfirm();
+  const [result, setResult] = useState('idle');
+  return (
+    <>
+      <button type="button" onClick={async () => setResult(String(await confirm(options)))}>
+        trigger
+      </button>
+      <div data-testid="result">{result}</div>
+    </>
+  );
+}
+
+function open(options) {
+  render(
+    <ConfirmProvider>
+      <Harness options={options} />
+    </ConfirmProvider>
+  );
+  fireEvent.click(screen.getByText('trigger'));
+}
+
+const result = () => screen.getByTestId('result').textContent;
+
+describe('useConfirm resolves a boolean', () => {
+  it('resolves true when the confirm button is pressed', async () => {
+    open({ title: 'Delete user?', message: 'This cannot be undone.', confirmText: 'Delete' });
+
+    expect(await screen.findByText('Delete user?')).toBeInTheDocument();
+    expect(screen.getByText('This cannot be undone.')).toBeInTheDocument();
+    // The dialog declares the rest of the page unavailable (audit I-1).
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(result()).toBe('true'));
+  });
+
+  it('resolves false when cancelled', async () => {
+    open({ message: 'Sure?' });
+    await screen.findByText('Sure?');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(result()).toBe('false'));
+  });
+
+  it('resolves false on Escape', async () => {
+    open({ message: 'Sure?' });
+    await screen.findByText('Sure?');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(result()).toBe('false'));
+  });
+
+  it('defaults to the danger variant', async () => {
+    open({ message: 'Sure?' });
+    const confirmBtn = await screen.findByRole('button', { name: 'Confirm' });
+    expect(confirmBtn).toHaveClass('btn-danger');
+  });
+});
+
+describe('an async onConfirm drives the in-flight state', () => {
+  it('disables both buttons and shows the busy label while it runs', async () => {
+    let settle;
+    const onConfirm = vi.fn(() => new Promise((resolve) => { settle = resolve; }));
+    open({ message: 'Delete 5 items?', confirmText: 'Delete', busyText: 'Deleting…', onConfirm });
+
+    await screen.findByText('Delete 5 items?');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    const busyBtn = await screen.findByRole('button', { name: 'Deleting…' });
+    expect(busyBtn).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(result()).toBe('idle'); // not resolved while in flight
+
+    await act(async () => { settle(); });
+    await waitFor(() => expect(result()).toBe('true'));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the thrown message in an alert and stays open for retry', async () => {
+    let reject;
+    const onConfirm = vi.fn(() => new Promise((_, rej) => { reject = rej; }));
+    open({ message: 'Delete 5 items?', confirmText: 'Delete', onConfirm });
+
+    await screen.findByText('Delete 5 items?');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Working…'); // busy label (default)
+
+    await act(async () => { reject(new Error('3/5 deleted — 2 could not be removed.')); });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('3/5 deleted');
+    // Dialog stays open, promise unresolved, confirm button usable again.
+    expect(result()).toBe('idle');
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  });
+});
+
+describe('wiring guard', () => {
+  it('throws when used outside a ConfirmProvider', () => {
+    const Bare = () => { useConfirm(); return null; };
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => render(<Bare />)).toThrow(/within a <ConfirmProvider>/);
+    spy.mockRestore();
+  });
+});

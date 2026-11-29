@@ -3,6 +3,7 @@ import { logger } from '../utils/logger';
 import './PTZControl.css';
 import apiClient from '../api/apiClient';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const VENDOR_LABELS = {
   tapo: 'TP-Link Tapo',
@@ -16,6 +17,7 @@ const VENDOR_LABELS = {
 };
 
 const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState('manual');
   const [isConnected, setIsConnected] = useState(false);
   const [connecting, setConnecting] = useState(true);
@@ -419,7 +421,12 @@ const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
   };
 
   const handleDeletePreset = async (presetId, presetName) => {
-    if (!confirm(`Delete preset "${presetName}"?`)) return;
+    if (!(await confirm({
+      title: 'Delete preset?',
+      message: `Delete preset "${presetName}"? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) return;
 
     try {
       await apiClient.delete(`/cameras/${cameraId}/ptz/presets/${presetId}`);
@@ -498,7 +505,12 @@ const PTZControl = ({ cameraId, cameraName, showViewerByDefault = true }) => {
   };
 
   const handleDeletePattern = async (patternId, patternName) => {
-    if (!confirm(`Delete patrol pattern "${patternName}"?`)) return;
+    if (!(await confirm({
+      title: 'Delete patrol pattern?',
+      message: `Delete patrol pattern "${patternName}"? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) return;
 
     try {
       await apiClient.delete(`/cameras/${cameraId}/ptz/patrol-patterns/${patternId}`);

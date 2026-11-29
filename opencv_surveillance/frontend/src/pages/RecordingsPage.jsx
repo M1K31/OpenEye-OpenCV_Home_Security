@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { activateOnKey } from '../utils/a11y';
 import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
+import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { Button, TextField, Switch } from '../components/universal';
 
@@ -70,6 +71,7 @@ const LazyVideo = ({ src, recordingId, style }) => {
 
 const RecordingsPage = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [recordings, setRecordings] = useState([]);
   const [snapshots, setSnapshots] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -315,7 +317,12 @@ const RecordingsPage = () => {
   };
 
   const deleteRecording = async (recordingId) => {
-    if (!window.confirm('Are you sure you want to delete this recording?')) {
+    if (!(await confirm({
+      title: 'Delete recording?',
+      message: 'Are you sure you want to delete this recording? This cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     
@@ -329,7 +336,12 @@ const RecordingsPage = () => {
   };
 
   const deleteSnapshot = async (eventId) => {
-    if (!window.confirm('Are you sure you want to delete this motion event snapshot?')) {
+    if (!(await confirm({
+      title: 'Delete snapshot?',
+      message: 'Are you sure you want to delete this motion event snapshot? This cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     
@@ -370,31 +382,42 @@ const RecordingsPage = () => {
       return;
     }
 
-    if (!window.confirm(`Are you sure you want to delete ${selectedItems.length} items?`)) {
-      return;
-    }
+    const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
+    const items = [...selectedItems];
 
-    try {
-      const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
-      
-      // Delete all selected items
-      await Promise.all(
-        selectedItems.map(itemId => apiClient.delete(`${endpoint}${itemId}`))
-      );
+    const ok = await confirm({
+      title: `Delete ${items.length} item${items.length === 1 ? '' : 's'}?`,
+      message: 'This cannot be undone.',
+      confirmText: 'Delete',
+      busyText: 'Deleting…',
+      variant: 'danger',
+      onConfirm: async () => {
+        // Delete each item independently and report a partial failure rather
+        // than aborting the whole batch on the first rejection.
+        const results = await Promise.allSettled(
+          items.map((itemId) => apiClient.delete(`${endpoint}${itemId}`))
+        );
+        const failed = results.filter((r) => r.status === 'rejected').length;
+        if (failed > 0) {
+          logger.error('Batch delete: %d of %d failed', failed, items.length);
+          const deleted = items.length - failed;
+          throw new Error(
+            `${deleted}/${items.length} deleted — ${failed} could not be removed. ` +
+            'Close this and try the remaining items again.'
+          );
+        }
+      },
+    });
+    if (!ok) return;
 
-      // Reload data and clear selection
-      if (activeTab === 'videos') {
-        loadRecordings(true);
-      } else {
-        loadSnapshots(true);
-      }
-      setSelectedItems([]);
-      setSelectAll(false);
-      alert(`Successfully deleted ${selectedItems.length} items`);
-    } catch (err) {
-      logger.error('Error batch deleting:', err);
-      alert('Failed to delete some items');
+    // Succeeded: reload and clear the selection.
+    if (activeTab === 'videos') {
+      loadRecordings(true);
+    } else {
+      loadSnapshots(true);
     }
+    setSelectedItems([]);
+    setSelectAll(false);
   };
 
   const batchExportZip = async () => {
