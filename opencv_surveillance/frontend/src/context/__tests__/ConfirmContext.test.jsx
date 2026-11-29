@@ -94,6 +94,42 @@ describe('an async onConfirm drives the in-flight state', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
+  it('ignores a second confirm while an action is in flight', async () => {
+    let settleFirst;
+    const onConfirm = () => new Promise((resolve) => { settleFirst = resolve; });
+
+    function Multi() {
+      const confirm = useConfirm();
+      const [log, setLog] = useState('');
+      return (
+        <>
+          <button type="button" onClick={async () => {
+            const r = await confirm({ message: 'first', confirmText: 'Go', onConfirm });
+            setLog((l) => `${l}A${r}`);
+          }}>a</button>
+          <button type="button" onClick={async () => {
+            const r = await confirm({ message: 'second' });
+            setLog((l) => `${l}B${r}`);
+          }}>b</button>
+          <div data-testid="log">{log}</div>
+        </>
+      );
+    }
+
+    render(<ConfirmProvider><Multi /></ConfirmProvider>);
+    fireEvent.click(screen.getByText('a'));
+    await screen.findByText('first');
+    fireEvent.click(screen.getByRole('button', { name: 'Go' })); // enter busy state
+
+    fireEvent.click(screen.getByText('b')); // second call while busy
+    await waitFor(() => expect(screen.getByTestId('log')).toHaveTextContent('Bfalse'));
+    // The first dialog is untouched — not replaced by the second request.
+    expect(screen.getByText('first')).toBeInTheDocument();
+
+    await act(async () => { settleFirst(); });
+    await waitFor(() => expect(screen.getByTestId('log')).toHaveTextContent('Atrue'));
+  });
+
   it('shows the thrown message in an alert and stays open for retry', async () => {
     let reject;
     const onConfirm = vi.fn(() => new Promise((_, rej) => { reject = rej; }));

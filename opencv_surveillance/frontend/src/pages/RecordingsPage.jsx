@@ -391,13 +391,10 @@ const RecordingsPage = () => {
 
     const reloadList = () => {
       // Reset the cursor with the results, or the next scroll would ask for a
-      // page past the (now shorter) list and skip page 2.
+      // page past the (now shorter) list and skip page 2. Returns the loader
+      // promise so callers can serialize reloads across retries.
       setCurrentPage(1);
-      if (activeTab === 'videos') {
-        loadRecordings(true);
-      } else {
-        loadSnapshots(true);
-      }
+      return activeTab === 'videos' ? loadRecordings(true) : loadSnapshots(true);
     };
 
     await confirm({
@@ -419,8 +416,10 @@ const RecordingsPage = () => {
         // Reconcile the UI with what actually happened BEFORE possibly
         // reporting a failure: drop the deleted rows, narrow the pending set to
         // the still-failing ids, and keep only those selected — so a retry
-        // never re-submits an item that already deleted.
-        if (deleted > 0) reloadList();
+        // never re-submits an item that already deleted. Await the reload so a
+        // retry's reload can't be overtaken by this slower one and restore a
+        // deleted row.
+        if (deleted > 0) await reloadList();
         setSelectAll(false);
         setSelectedItems(failedIds);
         pending = failedIds;

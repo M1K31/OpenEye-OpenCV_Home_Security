@@ -54,17 +54,27 @@ export function ConfirmProvider({ children }) {
   // The resolver for the promise currently handed out to a caller. Held in a
   // ref (not state) so settling it never races a render.
   const resolverRef = useRef(null);
+  // Mirrors state.busy synchronously. A new confirm() must not replace the
+  // resolver while an async onConfirm is running: if it did, that action's
+  // completion would settle — or its error would land on — the wrong request.
+  const busyRef = useRef(false);
 
   const settle = useCallback((value) => {
     const resolve = resolverRef.current;
     resolverRef.current = null;
+    busyRef.current = false;
     setState(CLOSED);
     if (resolve) resolve(value);
   }, []);
 
   const confirm = useCallback((options = {}) => {
-    // If a dialog is somehow already open (callers should await, so this is
-    // defensive), resolve the old promise false before replacing it.
+    // An async action owns the open dialog; refuse to clobber it so its
+    // completion can only ever settle the request that started it.
+    if (busyRef.current) {
+      return Promise.resolve(false);
+    }
+    // If a (non-busy) dialog is somehow already open — callers should await, so
+    // this is defensive — resolve the old promise false before replacing it.
     if (resolverRef.current) {
       const stale = resolverRef.current;
       resolverRef.current = null;
@@ -88,6 +98,7 @@ export function ConfirmProvider({ children }) {
       settle(true);
       return;
     }
+    busyRef.current = true;
     setState((s) => ({ ...s, busy: true, error: null }));
     try {
       await onConfirm();
@@ -96,6 +107,7 @@ export function ConfirmProvider({ children }) {
       const message =
         (err && err.message) || 'Something went wrong. Please try again.';
       // Keep the dialog open so the user can retry or cancel.
+      busyRef.current = false;
       setState((s) => ({ ...s, busy: false, error: message }));
     }
   }, [state.options, settle]);
