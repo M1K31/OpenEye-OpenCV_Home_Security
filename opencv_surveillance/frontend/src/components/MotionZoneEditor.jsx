@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { activateOnKey } from '../utils/a11y';
 import motionZonesService from '../services/motionZonesService';
 import Switch from './Switch';
+import { useConfirm } from '../context/ConfirmContext';
 import './MotionZoneEditor.css';
 
 const MotionZoneEditor = ({ cameraId, onClose }) => {
+  const confirm = useConfirm();
   const canvasRef = useRef(null);
   const [zones, setZones] = useState([]);
   const [selectedZone, setSelectedZone] = useState(null);
@@ -237,7 +239,12 @@ const MotionZoneEditor = ({ cameraId, onClose }) => {
   };
 
   const deleteZone = async (zoneId) => {
-    if (!confirm('Are you sure you want to delete this zone?')) return;
+    if (!(await confirm({
+      title: 'Delete this zone?',
+      message: 'Are you sure you want to delete this motion zone?',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) return;
 
     try {
       await motionZonesService.deleteZone(cameraId, zoneId);

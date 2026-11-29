@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import apiClient from '../api/apiClient';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 /**
  * Backing up, and putting a backup back.
@@ -18,6 +19,7 @@ import { describeApiError } from '../utils/apiError';
  * Nothing is destroyed between those two steps.
  */
 const BackupRestorePanel = () => {
+  const confirm = useConfirm();
   const [backups, setBackups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -108,10 +110,13 @@ const BackupRestorePanel = () => {
   };
 
   const restoreStored = async (entry) => {
-    if (!window.confirm(
-      `Restore from ${entry.name}?\n\n`
-      + 'Everything recorded since it was taken will be replaced. Your current '
-      + 'data is saved first, so this can be undone.')) return;
+    if (!(await confirm({
+      title: `Restore from ${entry.name}?`,
+      message: 'Everything recorded since it was taken will be replaced. Your current '
+        + 'data is saved first, so this can be undone.',
+      confirmText: 'Restore',
+      variant: 'danger',
+    }))) return;
 
     setBusy(entry.name);
     setMessage(null);

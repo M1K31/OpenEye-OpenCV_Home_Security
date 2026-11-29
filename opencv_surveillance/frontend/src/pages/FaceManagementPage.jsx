@@ -9,6 +9,7 @@ import { HELP_CONTENT } from '../utils/helpContent';
 import { logger } from '../utils/logger';
 import './FaceManagementPage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 // Lazy load sub-pages for tab content
 const FaceClusteringPage = lazy(() => import('./FaceClusteringPage'));
@@ -23,6 +24,7 @@ const TABS = [
 
 const FaceManagementPage = ({ embedded = false }) => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'profiles');
   const [people, setPeople] = useState([]);
@@ -148,7 +150,12 @@ const FaceManagementPage = ({ embedded = false }) => {
     if (choice === 'merge') {
       await addPerson({ preventDefault: () => {} }, true, false);
     } else if (choice === 'overwrite') {
-      if (window.confirm(`Are you sure you want to delete all existing photos for ${newPersonName}? This cannot be undone.`)) {
+      if (await confirm({
+        title: 'Replace existing photos?',
+        message: `Are you sure you want to delete all existing photos for ${newPersonName}? This cannot be undone.`,
+        confirmText: 'Delete & Replace',
+        variant: 'danger',
+      })) {
         await addPerson({ preventDefault: () => {} }, false, true);
       }
     } else {
@@ -158,7 +165,12 @@ const FaceManagementPage = ({ embedded = false }) => {
   };
 
   const deletePerson = async (personName) => {
-    if (!window.confirm(`Delete ${personName} and all their photos?`)) {
+    if (!(await confirm({
+      title: 'Delete person?',
+      message: `Delete ${personName} and all their photos? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
 

@@ -18,9 +18,11 @@ import apiClient from '../api/apiClient';
 import { logger } from '../utils/logger';
 import './UserManagementPage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const UserManagementPage = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -125,7 +127,12 @@ const UserManagementPage = () => {
   };
   
   const handleDeleteUser = async (userId, username) => {
-    if (!window.confirm(`Are you sure you want to delete user "${username}"? This cannot be undone.`)) {
+    if (!(await confirm({
+      title: 'Delete user?',
+      message: `Are you sure you want to delete user "${username}"? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     

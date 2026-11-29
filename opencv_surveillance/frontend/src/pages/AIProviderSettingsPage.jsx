@@ -12,6 +12,7 @@ import apiClient from '../api/apiClient';
 import { Button, TextField, Card, CardHeader } from '../components/universal';
 import './AIProviderSettingsPage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const PROVIDERS = [
   { id: 'anthropic', label: 'Claude (Anthropic)', hint: 'console.anthropic.com' },
@@ -28,6 +29,7 @@ const TASK_LABELS = {
 };
 
 function AIProviderSettingsPage() {
+  const confirm = useConfirm();
   const [status, setStatus] = useState(null);
   const [routing, setRouting] = useState(null);
   const [drafts, setDrafts] = useState({});
@@ -83,7 +85,12 @@ function AIProviderSettingsPage() {
   };
 
   const deleteKey = async (id) => {
-    if (!window.confirm(`Delete the stored ${id} key? Cloud requests using it will stop working.`)) {
+    if (!(await confirm({
+      title: 'Delete stored key?',
+      message: `Delete the stored ${id} key? Cloud requests using it will stop working.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     setBusy(id);

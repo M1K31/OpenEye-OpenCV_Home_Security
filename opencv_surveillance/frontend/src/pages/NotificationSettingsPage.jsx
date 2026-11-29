@@ -10,8 +10,10 @@ import notificationService from '../services/notificationService';
 import { Button, Switch } from '../components/universal';
 import './NotificationSettingsPage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const NotificationSettingsPage = () => {
+  const confirm = useConfirm();
   const [providers, setProviders] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -149,7 +151,12 @@ const NotificationSettingsPage = () => {
   };
 
   const handleDelete = async (providerId) => {
-    if (!confirm('Are you sure you want to delete this notification provider?')) {
+    if (!(await confirm({
+      title: 'Delete provider?',
+      message: 'Are you sure you want to delete this notification provider?',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
 

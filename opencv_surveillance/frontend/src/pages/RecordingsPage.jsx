@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { activateOnKey } from '../utils/a11y';
 import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
+import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { Button, TextField, Switch } from '../components/universal';
 
@@ -70,6 +71,7 @@ const LazyVideo = ({ src, recordingId, style }) => {
 
 const RecordingsPage = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [recordings, setRecordings] = useState([]);
   const [snapshots, setSnapshots] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -315,7 +317,12 @@ const RecordingsPage = () => {
   };
 
   const deleteRecording = async (recordingId) => {
-    if (!window.confirm('Are you sure you want to delete this recording?')) {
+    if (!(await confirm({
+      title: 'Delete recording?',
+      message: 'Are you sure you want to delete this recording? This cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     
@@ -329,7 +336,12 @@ const RecordingsPage = () => {
   };
 
   const deleteSnapshot = async (eventId) => {
-    if (!window.confirm('Are you sure you want to delete this motion event snapshot?')) {
+    if (!(await confirm({
+      title: 'Delete snapshot?',
+      message: 'Are you sure you want to delete this motion event snapshot? This cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     
@@ -370,31 +382,57 @@ const RecordingsPage = () => {
       return;
     }
 
-    if (!window.confirm(`Are you sure you want to delete ${selectedItems.length} items?`)) {
-      return;
-    }
+    const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
+    // The dialog can retry (it stays open on partial failure, re-invoking this
+    // same callback), so the pending set is operation-local and shrinks to the
+    // still-failing ids after each attempt — a retry never resubmits an id that
+    // already deleted.
+    let pending = [...selectedItems];
 
-    try {
-      const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
-      
-      // Delete all selected items
-      await Promise.all(
-        selectedItems.map(itemId => apiClient.delete(`${endpoint}${itemId}`))
-      );
+    const reloadList = () => {
+      // Reset the cursor with the results, or the next scroll would ask for a
+      // page past the (now shorter) list and skip page 2. Returns the loader
+      // promise so callers can serialize reloads across retries.
+      setCurrentPage(1);
+      return activeTab === 'videos' ? loadRecordings(true) : loadSnapshots(true);
+    };
 
-      // Reload data and clear selection
-      if (activeTab === 'videos') {
-        loadRecordings(true);
-      } else {
-        loadSnapshots(true);
-      }
-      setSelectedItems([]);
-      setSelectAll(false);
-      alert(`Successfully deleted ${selectedItems.length} items`);
-    } catch (err) {
-      logger.error('Error batch deleting:', err);
-      alert('Failed to delete some items');
-    }
+    await confirm({
+      title: `Delete ${pending.length} item${pending.length === 1 ? '' : 's'}?`,
+      message: 'This cannot be undone.',
+      confirmText: 'Delete',
+      busyText: 'Deleting…',
+      variant: 'danger',
+      onConfirm: async () => {
+        // Delete each item independently and report a partial failure rather
+        // than aborting the whole batch on the first rejection.
+        const batch = pending;
+        const results = await Promise.allSettled(
+          batch.map((itemId) => apiClient.delete(`${endpoint}${itemId}`))
+        );
+        const failedIds = batch.filter((_, i) => results[i].status === 'rejected');
+        const deleted = batch.length - failedIds.length;
+
+        // Reconcile the UI with what actually happened BEFORE possibly
+        // reporting a failure: drop the deleted rows, narrow the pending set to
+        // the still-failing ids, and keep only those selected — so a retry
+        // never re-submits an item that already deleted. Await the reload so a
+        // retry's reload can't be overtaken by this slower one and restore a
+        // deleted row.
+        if (deleted > 0) await reloadList();
+        setSelectAll(false);
+        setSelectedItems(failedIds);
+        pending = failedIds;
+
+        if (failedIds.length > 0) {
+          logger.error('Batch delete: %d of %d failed', failedIds.length, batch.length);
+          throw new Error(
+            `${deleted}/${batch.length} deleted — ${failedIds.length} could not be removed. ` +
+            'Close this and try the remaining items again.'
+          );
+        }
+      },
+    });
   };
 
   const batchExportZip = async () => {
