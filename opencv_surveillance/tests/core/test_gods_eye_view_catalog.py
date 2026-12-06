@@ -170,3 +170,17 @@ def test_host_allowlist_honors_extra_env(monkeypatch):
     monkeypatch.setenv(integ.GODS_EYE_VIEW_BASE_URL_ENV, "http://openeye.local:8000")
     monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_HOSTS_ENV, "nas.home, globe.home")
     assert integ._host_is_allowed(_request_from("10.0.0.5", "globe.home:8000")) is True
+
+
+def _camera_row(is_active=True, latitude=40.0, longitude=-73.0):
+    return SimpleNamespace(is_active=is_active, latitude=latitude, longitude=longitude)
+
+
+def test_only_located_active_cameras_are_published():
+    # Matches the cameras the catalog builder emits, so the snapshot endpoint
+    # cannot be used to read frames from a camera the user never placed.
+    assert integ._camera_is_published(_camera_row()) is True
+    assert integ._camera_is_published(_camera_row(latitude=None)) is False
+    assert integ._camera_is_published(_camera_row(longitude=None)) is False
+    assert integ._camera_is_published(_camera_row(is_active=False)) is False
+    assert integ._camera_is_published(None) is False

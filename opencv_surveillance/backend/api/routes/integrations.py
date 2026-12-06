@@ -321,6 +321,23 @@ def _host_is_allowed(request: Request) -> bool:
     return host is not None and host.lower() in _allowed_hosts()
 
 
+def _camera_is_published(camera_row) -> bool:
+    """True when a camera row is exposed to God's Eye View.
+
+    A camera is published only once the user has given it a location — exactly
+    the cameras build_gods_eye_view_catalog emits. The snapshot endpoint must
+    apply the same test so it cannot be used to read frames from a camera the
+    user never placed on the globe (an unlocated camera is not part of the
+    integration and must stay unreachable through it).
+    """
+    return (
+        camera_row is not None
+        and bool(camera_row.is_active)
+        and camera_row.latitude is not None
+        and camera_row.longitude is not None
+    )
+
+
 def _guard_gods_eye_view(request: Request) -> None:
     """Enforce the opt-in flag, the local/LAN peer, and the Host allowlist."""
     if not _gods_eye_view_enabled():
@@ -367,15 +384,32 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/integrations/gods-eye-view/cameras/{camera_id}/snapshot.jpg")
-def gods_eye_view_snapshot(camera_id: str, request: Request):
+def gods_eye_view_snapshot(
+    camera_id: str, request: Request, db: Session = Depends(get_db)
+):
     """
     Current JPEG frame for one camera, for God's Eye View's CCTV layer.
 
     Unauthenticated by necessity (see the section comment) and therefore locked
-    to local/LAN callers. Never reads the capture device directly: get_live_frame
-    returns only an already-published frame, or 503 when none is fresh.
+    to local/LAN callers with a pinned Host. Serves only cameras that are
+    published to the catalog — active and located — so it exposes exactly the
+    cameras the user put on the globe and no others. Never reads the capture
+    device directly: get_live_frame returns an already-published frame, or 503
+    when none is fresh.
     """
     _guard_gods_eye_view(request)
+    camera_row = (
+        db.query(models.Camera)
+        .filter(models.Camera.camera_id == camera_id)
+        .first()
+    )
+    if not _camera_is_published(camera_row):
+        # 404 whether the camera is unknown or simply not published, so the
+        # endpoint never reveals which cameras exist but are unlocated.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Camera '{camera_id}' is not published to God's Eye View.",
+        )
     camera = camera_manager.get_camera(camera_id)
     if camera is None:
         raise HTTPException(
