@@ -79,6 +79,20 @@ PUBLIC_ROUTES = {
     # any handler runs; 404 when no ecosystem secret is configured.
     ("POST", "/ecosystem/commands"),
 
+    # --- God's Eye View bridge: public by design, guarded in the handler -----
+    # Both routes are unauthenticated on purpose and off unless
+    # OPENEYE_GODS_EYE_VIEW_ENABLED is set. God's Eye View consumes each camera
+    # as a bare image URL with no field for a bearer token, and a credential in
+    # the URL is refused on principle, so these cannot carry a FastAPI auth
+    # dependency. _guard_gods_eye_view enforces, in order: the opt-in flag
+    # (404 when off), a loopback/private-LAN peer-address check (forwarded
+    # headers are NOT trusted — the bridge must not run behind a public proxy),
+    # and a Host-header allowlist that defeats DNS rebinding. The snapshot route
+    # additionally serves only cameras published to the catalog (active +
+    # located). See backend/api/routes/integrations.py.
+    ("GET", "/api/integrations/gods-eye-view/catalog.json"),
+    ("GET", "/api/integrations/gods-eye-view/cameras/{camera_id}/snapshot.jpg"),
+
     # --- WebSockets: authenticated before accept() ---------------------------
     # A WebSocket route cannot express auth as a dependency the way an HTTP
     # route can. All three call an authenticate-then-accept helper and close the
