@@ -10,10 +10,12 @@ local file at ``CCTV_SOURCES_FILE`` (a filesystem path, read with readFileSync
 fetching its ``snapshotUrl`` directly — no code in God's Eye View has to change.
 This module turns the OpenEye cameras that have been given a location into
 exactly that catalog; the user saves it to the file God's Eye View reads and
-sees their own cameras on the globe. Each snapshot URL carries a shared-secret
-token (see backend/api/routes/integrations.py) that the snapshot endpoint
-requires — God's Eye View fetches the URL server-side, so the token stays off
-the browser.
+sees their own cameras on the globe. Each snapshot URL carries a per-camera
+HMAC signature (see backend/api/routes/integrations.py), not the shared secret
+itself, so the secret never appears in a snapshot URL or the server access logs
+that record query strings. A leaked signature authorizes only that one camera's
+snapshot; it cannot be used to forge another camera's URL or to reach the
+catalog endpoint.
 
 The schema of each entry matches God's Eye View's own source files (see
 ``config/cctv_sources.*.json`` there). Only ``id``, ``lat`` and ``lon`` are
@@ -26,6 +28,8 @@ the opt-in, LAN-restricted endpoints in backend/api/routes/integrations.py.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import math
 from typing import Any, Iterable, Optional
 from urllib.parse import quote
@@ -49,27 +53,42 @@ def _finite_number(value: Any) -> bool:
     return math.isfinite(value)
 
 
+def snapshot_signature(camera_id: Any, secret: str) -> str:
+    """HMAC-SHA256 of the camera id under the shared secret, hex-encoded.
+
+    This signature — not the secret itself — is what a snapshot URL carries, so
+    the master token never appears in a URL or in the access logs that record
+    query strings. The snapshot endpoint recomputes it from the path's camera id
+    and compares in constant time. A leaked signature authorizes only this one
+    camera's snapshot and cannot be used to forge another camera's URL.
+    """
+    return hmac.new(
+        secret.encode("utf-8"),
+        str(camera_id).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def snapshot_url_for(
-    camera_id: str, public_base_url: str, token: Optional[str] = None
+    camera_id: str, public_base_url: str, secret: Optional[str] = None
 ) -> str:
     """Build the God's Eye View snapshot URL for one camera id.
 
-    When ``token`` is given it is embedded as a ``token`` query parameter so the
-    snapshot endpoint can authenticate the request. God's Eye View fetches this
-    URL server-side (its Node frame proxy, not the browser), so the token does
-    not reach a browser's history, Referer or logs — it lives only in the
-    catalog file on the God's Eye View host.
+    When ``secret`` is given, a per-camera HMAC signature (not the secret) is
+    embedded as a ``sig`` query parameter so the snapshot endpoint can
+    authenticate the request. The secret stays out of the URL, so it never
+    reaches the catalog file, a browser, or the server's access logs.
     """
     base = public_base_url.rstrip("/")
     path = SNAPSHOT_PATH_TEMPLATE.format(camera_id=quote(str(camera_id), safe=""))
     url = f"{base}{path}"
-    if token:
-        url += "?token=" + quote(str(token), safe="")
+    if secret:
+        url += "?sig=" + snapshot_signature(camera_id, secret)
     return url
 
 
 def camera_to_catalog_entry(
-    camera: Any, public_base_url: str, token: Optional[str] = None
+    camera: Any, public_base_url: str, secret: Optional[str] = None
 ) -> Optional[dict]:
     """
     Convert one camera to a God's Eye View catalog entry, or None.
@@ -79,7 +98,8 @@ def camera_to_catalog_entry(
 
     ``camera`` is duck-typed: any object exposing ``camera_id``, ``latitude``,
     ``longitude`` and optionally ``heading_deg`` / ``fov_deg`` works, so this is
-    testable without the ORM. ``token`` is embedded in the snapshot URL.
+    testable without the ORM. ``secret`` signs the snapshot URL (per-camera
+    HMAC); it is never embedded verbatim.
     """
     lat = getattr(camera, "latitude", None)
     lon = getattr(camera, "longitude", None)
@@ -87,7 +107,7 @@ def camera_to_catalog_entry(
         return None
 
     camera_id = camera.camera_id
-    snapshot_url = snapshot_url_for(camera_id, public_base_url, token)
+    snapshot_url = snapshot_url_for(camera_id, public_base_url, secret)
 
     fov = getattr(camera, "fov_deg", None)
     entry: dict = {
@@ -114,17 +134,18 @@ def camera_to_catalog_entry(
 
 
 def build_gods_eye_view_catalog(
-    cameras: Iterable[Any], public_base_url: str, token: Optional[str] = None
+    cameras: Iterable[Any], public_base_url: str, secret: Optional[str] = None
 ) -> list[dict]:
     """
     Build the God's Eye View catalog (a list of entries) from cameras.
 
-    Cameras without a finite location are skipped. Order is preserved. ``token``
-    is embedded in each entry's snapshot URL for the endpoint to authenticate.
+    Cameras without a finite location are skipped. Order is preserved.
+    ``secret`` signs each entry's snapshot URL with a per-camera HMAC so the
+    endpoint can authenticate the fetch without the secret appearing in the URL.
     """
     catalog: list[dict] = []
     for camera in cameras:
-        entry = camera_to_catalog_entry(camera, public_base_url, token)
+        entry = camera_to_catalog_entry(camera, public_base_url, secret)
         if entry is not None:
             catalog.append(entry)
     return catalog

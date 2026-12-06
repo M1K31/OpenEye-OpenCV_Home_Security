@@ -232,18 +232,26 @@ async def sync_integrations(
 # it is, every request must carry a shared-secret credential, and two network
 # checks apply on top as defense in depth.
 #
-#   1. Shared-secret token (the real credential) — OPENEYE_GODS_EYE_VIEW_TOKEN
-#      must be set, and every request must present it (Authorization: Bearer,
-#      the X-OpenEye-GEV-Token header, or a ?token= query parameter), compared
-#      with hmac.compare_digest. If the integration is enabled but no token is
-#      configured the endpoints fail closed (503) rather than fall back to
-#      network-location trust. The token can travel in the snapshot URL because
-#      God's Eye View fetches that URL SERVER-SIDE (its Node frame proxy, not
-#      the browser), so it never reaches browser history, Referer or logs — it
-#      lives only in the catalog file on the God's Eye View host. God's Eye
-#      View has no per-source header field, so the URL is the only channel a
-#      credential can ride for the snapshot fetch. Rotate by changing the env
-#      var and regenerating the catalog.
+#   1. Shared-secret credential — OPENEYE_GODS_EYE_VIEW_TOKEN must be set, and
+#      every request must authenticate. If the integration is enabled but no
+#      token is configured the endpoints fail closed (503) rather than fall back
+#      to network-location trust.
+#
+#      catalog.json requires the token itself (Authorization: Bearer, the
+#      X-OpenEye-GEV-Token header, or a ?token= query parameter), compared with
+#      hmac.compare_digest. This is the admin-facing endpoint the user curls
+#      once to the catalog file.
+#
+#      The snapshot endpoint instead accepts a per-camera HMAC signature — the
+#      ?sig= that the catalog embeds — recomputed from the path's camera id and
+#      compared in constant time (the token is still accepted too, for direct
+#      admin access). The signature, not the secret, is what rides in the
+#      snapshot URL, so the master secret never reaches the catalog file, a
+#      browser, or the access logs that record query strings. God's Eye View
+#      fetches that URL SERVER-SIDE (its Node frame proxy) and has no per-source
+#      header field, so the URL is the only channel for the snapshot fetch; a
+#      signature leaked there exposes only that one camera's snapshot. Rotate by
+#      changing the env var and regenerating the catalog.
 #
 #   2. Peer address — the immediate TCP peer (request.client.host) must be
 #      loopback or a private/link-local address. Forwarded headers
@@ -259,7 +267,7 @@ async def sync_integrations(
 # access control — a LAN client can reach OpenEye's LAN address while sending
 # "Host: localhost", which passes both network checks (the token still stops it).
 
-from backend.core.gods_eye_view import build_gods_eye_view_catalog
+from backend.core.gods_eye_view import build_gods_eye_view_catalog, snapshot_signature
 from backend.core.live_frame import get_live_frame
 from backend.core.camera_manager import manager as camera_manager
 from backend.database.session import get_db
@@ -307,6 +315,21 @@ def _token_matches(request: Request) -> bool:
     if not configured:
         return False
     return hmac.compare_digest(configured, _provided_token(request) or "")
+
+
+def _snapshot_signature_matches(request: Request, camera_id: str) -> bool:
+    """Constant-time check of the request's ?sig= against HMAC(secret, camera_id).
+
+    This is the credential the catalog embeds for the snapshot fetch, so the
+    master secret never rides in a snapshot URL. False when no secret is
+    configured (the guard handles the fail-closed 503 before this is reached).
+    """
+    secret = _gods_eye_view_token()
+    if not secret:
+        return False
+    presented = request.query_params.get("sig") or ""
+    expected = snapshot_signature(camera_id, secret)
+    return hmac.compare_digest(expected, presented)
 
 
 def _allowed_hosts() -> set:
@@ -372,9 +395,15 @@ def _camera_is_published(camera_row) -> bool:
     )
 
 
-def _guard_gods_eye_view(request: Request) -> None:
+def _guard_gods_eye_view(request: Request, camera_id: Optional[str] = None) -> None:
     """Enforce, in order: the opt-in flag, a configured shared-secret token, a
-    valid token on the request, then the local/LAN peer and Host allowlist."""
+    valid credential on the request, then the local/LAN peer and Host allowlist.
+
+    The credential is the master token for every endpoint; when ``camera_id`` is
+    given (the snapshot endpoint) a valid per-camera ``?sig=`` signature is also
+    accepted, so the catalog can authenticate the fetch without carrying the
+    secret in the URL.
+    """
     if not _gods_eye_view_enabled():
         # 404, not 403: when the integration is off the endpoint should look
         # like it does not exist rather than advertise a disabled feature.
@@ -391,10 +420,13 @@ def _guard_gods_eye_view(request: Request) -> None:
                 "use it."
             ),
         )
-    if not _token_matches(request):
+    authorized = _token_matches(request)
+    if not authorized and camera_id is not None:
+        authorized = _snapshot_signature_matches(request, camera_id)
+    if not authorized:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Missing or invalid God's Eye View token.",
+            detail="Missing or invalid God's Eye View credential.",
         )
     if not _client_is_local(request):
         raise HTTPException(
@@ -425,8 +457,8 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     Eye View's CCTV_SOURCES_FILE is a path to a local JSON file, not a URL, so
     save this response to that file (for example, curl it there with the token)
     rather than pointing the variable at this endpoint. Each entry's snapshot
-    URL already embeds the token. Cameras without a latitude/longitude are
-    omitted.
+    URL embeds a per-camera HMAC signature (?sig=), not the token itself.
+    Cameras without a latitude/longitude are omitted.
     """
     _guard_gods_eye_view(request)
     cameras = (
@@ -447,14 +479,14 @@ def gods_eye_view_snapshot(
     """
     Current JPEG frame for one camera, for God's Eye View's CCTV layer.
 
-    Requires the shared-secret token (see the section comment), with the
-    local/LAN peer and Host checks on top. Serves only cameras that are
-    published to the catalog — active and located — so it exposes exactly the
-    cameras the user put on the globe and no others. Never reads the capture
-    device directly: get_live_frame returns an already-published frame, or 503
-    when none is fresh.
+    Requires the per-camera ?sig= signature the catalog embeds (or the master
+    token directly; see the section comment), with the local/LAN peer and Host
+    checks on top. Serves only cameras that are published to the catalog —
+    active and located — so it exposes exactly the cameras the user put on the
+    globe and no others. Never reads the capture device directly: get_live_frame
+    returns an already-published frame, or 503 when none is fresh.
     """
-    _guard_gods_eye_view(request)
+    _guard_gods_eye_view(request, camera_id=camera_id)
     camera_row = (
         db.query(models.Camera)
         .filter(models.Camera.camera_id == camera_id)

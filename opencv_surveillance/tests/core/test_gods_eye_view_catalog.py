@@ -16,6 +16,7 @@ from backend.core.gods_eye_view import (
     DEFAULT_FOV_DEG,
     build_gods_eye_view_catalog,
     camera_to_catalog_entry,
+    snapshot_signature,
     snapshot_url_for,
 )
 
@@ -90,24 +91,48 @@ def test_snapshot_url_strips_trailing_slash_and_encodes_id():
     )
 
 
-def test_snapshot_url_embeds_token_when_given():
-    url = snapshot_url_for("front_door", BASE_URL, token="s3cret/+token")
+def test_snapshot_signature_is_hmac_of_camera_id():
+    # Deterministic, hex-encoded, and bound to both the id and the secret:
+    # a leaked signature authorizes only this one camera.
+    import hashlib
+    import hmac as _hmac
+
+    expected = _hmac.new(b"s3cret", b"front_door", hashlib.sha256).hexdigest()
+    assert snapshot_signature("front_door", "s3cret") == expected
+    assert snapshot_signature("front_door", "s3cret") != snapshot_signature(
+        "back_door", "s3cret")
+    assert snapshot_signature("front_door", "s3cret") != snapshot_signature(
+        "front_door", "other")
+
+
+def test_snapshot_url_embeds_signature_not_secret_when_given():
+    secret = "s3cret/+token"
+    url = snapshot_url_for("front_door", BASE_URL, secret=secret)
+    sig = snapshot_signature("front_door", secret)
     assert url == (
         "http://openeye.local:8000"
         "/api/integrations/gods-eye-view/cameras/front_door/snapshot.jpg"
-        "?token=s3cret%2F%2Btoken"
+        f"?sig={sig}"
     )
+    # The raw secret never appears in the URL.
+    assert "s3cret" not in url
+    assert "token=" not in url
 
 
-def test_catalog_entry_embeds_token_in_snapshot_url():
-    entry = camera_to_catalog_entry(_camera(), BASE_URL, token="abc123")
-    assert entry["snapshotUrl"].endswith("/snapshot.jpg?token=abc123")
+def test_catalog_entry_embeds_signature_in_snapshot_url():
+    entry = camera_to_catalog_entry(_camera(), BASE_URL, secret="abc123")
+    sig = snapshot_signature("front_door", "abc123")
+    assert entry["snapshotUrl"].endswith(f"/snapshot.jpg?sig={sig}")
+    assert "abc123" not in entry["snapshotUrl"]
     assert entry["url"] == entry["snapshotUrl"]
 
 
-def test_build_catalog_threads_token_through():
-    catalog = build_gods_eye_view_catalog([_camera(camera_id="a")], BASE_URL, token="tok")
-    assert catalog[0]["snapshotUrl"].endswith("?token=tok")
+def test_build_catalog_threads_secret_through_as_signature():
+    catalog = build_gods_eye_view_catalog(
+        [_camera(camera_id="a")], BASE_URL, secret="tok")
+    sig = snapshot_signature("a", "tok")
+    assert catalog[0]["snapshotUrl"].endswith(f"?sig={sig}")
+    assert "tok" not in catalog[0]["snapshotUrl"].rsplit("sig=", 1)[0]
 
 
 def test_build_catalog_filters_and_preserves_order():
@@ -240,3 +265,36 @@ def test_token_matches_compares_configured_to_presented(monkeypatch):
         _request_from(headers={"authorization": "Bearer correct-horse"})) is True
     assert integ._token_matches(_request_from(query={"token": "wrong"})) is False
     assert integ._token_matches(_request_from()) is False
+
+
+# --- Per-camera snapshot signature -----------------------------------------
+
+def test_snapshot_signature_matches_valid_sig_for_that_camera(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "secret")
+    good = snapshot_signature("front_door", "secret")
+    assert integ._snapshot_signature_matches(
+        _request_from(query={"sig": good}), "front_door") is True
+
+
+def test_snapshot_signature_rejects_sig_for_a_different_camera(monkeypatch):
+    # A signature minted for one camera must not authorize another — otherwise a
+    # single leaked URL would unlock every camera's snapshot.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "secret")
+    other = snapshot_signature("back_door", "secret")
+    assert integ._snapshot_signature_matches(
+        _request_from(query={"sig": other}), "front_door") is False
+
+
+def test_snapshot_signature_rejects_missing_or_wrong_sig(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "secret")
+    assert integ._snapshot_signature_matches(_request_from(), "front_door") is False
+    assert integ._snapshot_signature_matches(
+        _request_from(query={"sig": "deadbeef"}), "front_door") is False
+
+
+def test_snapshot_signature_false_without_configured_secret(monkeypatch):
+    monkeypatch.delenv(integ.GODS_EYE_VIEW_TOKEN_ENV, raising=False)
+    # Even a sig computed from an empty secret must not pass when unconfigured.
+    assert integ._snapshot_signature_matches(
+        _request_from(query={"sig": snapshot_signature("front_door", "")}),
+        "front_door") is False
