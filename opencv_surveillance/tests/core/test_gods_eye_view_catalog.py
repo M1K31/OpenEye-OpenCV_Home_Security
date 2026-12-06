@@ -238,33 +238,58 @@ def test_only_located_active_cameras_are_published():
 
 # --- Shared-secret token authentication ------------------------------------
 
-def test_provided_token_reads_bearer_header_then_custom_header_then_query():
+def test_provided_token_reads_bearer_then_custom_header_only():
     assert integ._provided_token(
         _request_from(headers={"authorization": "Bearer abc"})) == "abc"
     assert integ._provided_token(
         _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "def"})) == "def"
-    assert integ._provided_token(_request_from(query={"token": "ghi"})) == "ghi"
-    # Bearer header wins over the query parameter.
+    # Bearer header wins over the custom header.
     assert integ._provided_token(
-        _request_from(headers={"authorization": "Bearer hdr"},
-                      query={"token": "qry"})) == "hdr"
+        _request_from(headers={"authorization": "Bearer hdr",
+                               integ.GODS_EYE_VIEW_TOKEN_HEADER: "other"})) == "hdr"
     assert integ._provided_token(_request_from()) is None
+
+
+def test_provided_token_ignores_query_string():
+    # The reusable master token must never be read from the URL — a query token
+    # would end up in access logs. Only headers are honored.
+    assert integ._provided_token(_request_from(query={"token": "ghi"})) is None
 
 
 def test_token_matches_requires_configured_secret(monkeypatch):
     monkeypatch.delenv(integ.GODS_EYE_VIEW_TOKEN_ENV, raising=False)
     # No secret configured: nothing matches, even an empty presented token.
-    assert integ._token_matches(_request_from(query={"token": ""})) is False
-    assert integ._token_matches(_request_from(query={"token": "anything"})) is False
+    assert integ._token_matches(
+        _request_from(headers={"authorization": "Bearer "})) is False
+    assert integ._token_matches(
+        _request_from(headers={"authorization": "Bearer anything"})) is False
 
 
 def test_token_matches_compares_configured_to_presented(monkeypatch):
     monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "correct-horse")
-    assert integ._token_matches(_request_from(query={"token": "correct-horse"})) is True
+    assert integ._token_matches(
+        _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "correct-horse"})) is True
     assert integ._token_matches(
         _request_from(headers={"authorization": "Bearer correct-horse"})) is True
-    assert integ._token_matches(_request_from(query={"token": "wrong"})) is False
+    assert integ._token_matches(
+        _request_from(headers={"authorization": "Bearer wrong"})) is False
+    # A correct token in the query string must NOT authenticate.
+    assert integ._token_matches(_request_from(query={"token": "correct-horse"})) is False
     assert integ._token_matches(_request_from()) is False
+
+
+def test_token_matches_rejects_non_ascii_without_raising(monkeypatch):
+    # hmac.compare_digest raises TypeError on a non-ASCII str; comparing bytes
+    # must yield a clean False (a 403), never an uncaught 500.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "correct-horse")
+    assert integ._token_matches(
+        _request_from(headers={"authorization": "Bearer é-not-ascii"})) is False
+    # A non-ASCII configured secret must also compare without raising.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "sécret")
+    assert integ._token_matches(
+        _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "sécret"})) is True
+    assert integ._token_matches(
+        _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "wrong"})) is False
 
 
 # --- Per-camera snapshot signature -----------------------------------------
@@ -298,3 +323,10 @@ def test_snapshot_signature_false_without_configured_secret(monkeypatch):
     assert integ._snapshot_signature_matches(
         _request_from(query={"sig": snapshot_signature("front_door", "")}),
         "front_door") is False
+
+
+def test_snapshot_signature_rejects_non_ascii_without_raising(monkeypatch):
+    # A non-ASCII ?sig= must compare to a clean False, not raise a 500.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "secret")
+    assert integ._snapshot_signature_matches(
+        _request_from(query={"sig": "é-not-ascii"}), "front_door") is False

@@ -237,10 +237,12 @@ async def sync_integrations(
 #      token is configured the endpoints fail closed (503) rather than fall back
 #      to network-location trust.
 #
-#      catalog.json requires the token itself (Authorization: Bearer, the
-#      X-OpenEye-GEV-Token header, or a ?token= query parameter), compared with
-#      hmac.compare_digest. This is the admin-facing endpoint the user curls
-#      once to the catalog file.
+#      catalog.json requires the token itself, sent as a header only
+#      (Authorization: Bearer or X-OpenEye-GEV-Token), compared with
+#      hmac.compare_digest. It is NOT accepted as a query parameter: the master
+#      token authorizes every published camera, so it must not ride in a URL
+#      that access logs would retain. This is the admin-facing endpoint the user
+#      curls once to the catalog file.
 #
 #      The snapshot endpoint instead accepts a per-camera HMAC signature — the
 #      ?sig= that the catalog embeds — recomputed from the path's camera id and
@@ -298,23 +300,36 @@ def _gods_eye_view_token() -> str:
 
 
 def _provided_token(request: Request):
-    """The caller's token from the Authorization header, the dedicated header,
-    or the token query parameter — in that order."""
+    """The caller's token from the Authorization header or the dedicated header,
+    in that order.
+
+    Deliberately NOT read from the query string. The master token authorizes
+    catalog.json and every published camera, so it must never ride in a URL
+    where access logs would retain a reusable credential. Per-camera snapshot
+    access uses the scoped ?sig= signature instead (_snapshot_signature_matches).
+    """
     auth = request.headers.get("authorization", "")
     if auth[:7].lower() == "bearer ":
         return auth[7:].strip()
     header_token = request.headers.get(GODS_EYE_VIEW_TOKEN_HEADER)
     if header_token:
         return header_token.strip()
-    return request.query_params.get("token")
+    return None
 
 
 def _token_matches(request: Request) -> bool:
-    """Constant-time comparison of the configured token to the one presented."""
+    """Constant-time comparison of the configured token to the one presented.
+
+    Both sides are compared as bytes: hmac.compare_digest raises TypeError on a
+    non-ASCII str, which would surface as a 500 instead of a clean rejection.
+    """
     configured = _gods_eye_view_token()
     if not configured:
         return False
-    return hmac.compare_digest(configured, _provided_token(request) or "")
+    presented = _provided_token(request) or ""
+    return hmac.compare_digest(
+        configured.encode("utf-8"), presented.encode("utf-8")
+    )
 
 
 def _snapshot_signature_matches(request: Request, camera_id: str) -> bool:
@@ -329,7 +344,11 @@ def _snapshot_signature_matches(request: Request, camera_id: str) -> bool:
         return False
     presented = request.query_params.get("sig") or ""
     expected = snapshot_signature(camera_id, secret)
-    return hmac.compare_digest(expected, presented)
+    # Compare as bytes: a non-ASCII ?sig= would make compare_digest raise
+    # TypeError (a 500) instead of returning a clean rejection.
+    return hmac.compare_digest(
+        expected.encode("utf-8"), presented.encode("utf-8")
+    )
 
 
 def _allowed_hosts() -> set:
@@ -453,12 +472,14 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     """
     God's Eye View CCTV catalog of OpenEye cameras that have a location.
 
-    Requires the shared-secret token (send it as a header or ?token=). God's
-    Eye View's CCTV_SOURCES_FILE is a path to a local JSON file, not a URL, so
-    save this response to that file (for example, curl it there with the token)
-    rather than pointing the variable at this endpoint. Each entry's snapshot
-    URL embeds a per-camera HMAC signature (?sig=), not the token itself.
-    Cameras without a latitude/longitude are omitted.
+    Requires the shared-secret token, sent as a header only (Authorization:
+    Bearer or X-OpenEye-GEV-Token) — never as a query parameter, so the reusable
+    master token stays out of access logs. God's Eye View's CCTV_SOURCES_FILE is
+    a path to a local JSON file, not a URL, so save this response to that file
+    (for example, curl it there with the token header) rather than pointing the
+    variable at this endpoint. Each entry's snapshot URL embeds a per-camera HMAC
+    signature (?sig=), not the token itself. Cameras without a latitude/longitude
+    are omitted.
     """
     _guard_gods_eye_view(request)
     cameras = (
