@@ -90,6 +90,26 @@ def test_snapshot_url_strips_trailing_slash_and_encodes_id():
     )
 
 
+def test_snapshot_url_embeds_token_when_given():
+    url = snapshot_url_for("front_door", BASE_URL, token="s3cret/+token")
+    assert url == (
+        "http://openeye.local:8000"
+        "/api/integrations/gods-eye-view/cameras/front_door/snapshot.jpg"
+        "?token=s3cret%2F%2Btoken"
+    )
+
+
+def test_catalog_entry_embeds_token_in_snapshot_url():
+    entry = camera_to_catalog_entry(_camera(), BASE_URL, token="abc123")
+    assert entry["snapshotUrl"].endswith("/snapshot.jpg?token=abc123")
+    assert entry["url"] == entry["snapshotUrl"]
+
+
+def test_build_catalog_threads_token_through():
+    catalog = build_gods_eye_view_catalog([_camera(camera_id="a")], BASE_URL, token="tok")
+    assert catalog[0]["snapshotUrl"].endswith("?token=tok")
+
+
 def test_build_catalog_filters_and_preserves_order():
     cameras = [
         _camera(camera_id="a"),
@@ -124,10 +144,14 @@ def test_enabled_flag_defaults_off(monkeypatch):
     assert integ._gods_eye_view_enabled() is False
 
 
-def _request_from(peer_host, host_header=None):
+def _request_from(peer_host=None, host_header=None, headers=None, query=None):
     client = None if peer_host is None else SimpleNamespace(host=peer_host)
-    headers = {} if host_header is None else {"host": host_header}
-    return SimpleNamespace(client=client, headers=headers)
+    hdrs = {}
+    if host_header is not None:
+        hdrs["host"] = host_header
+    if headers:
+        hdrs.update(headers)  # keys must be lowercase (route reads lowercase)
+    return SimpleNamespace(client=client, headers=hdrs, query_params=(query or {}))
 
 
 @pytest.mark.parametrize("host,expected", [
@@ -185,3 +209,34 @@ def test_only_located_active_cameras_are_published():
     assert integ._camera_is_published(_camera_row(longitude=None)) is False
     assert integ._camera_is_published(_camera_row(is_active=False)) is False
     assert integ._camera_is_published(None) is False
+
+
+# --- Shared-secret token authentication ------------------------------------
+
+def test_provided_token_reads_bearer_header_then_custom_header_then_query():
+    assert integ._provided_token(
+        _request_from(headers={"authorization": "Bearer abc"})) == "abc"
+    assert integ._provided_token(
+        _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "def"})) == "def"
+    assert integ._provided_token(_request_from(query={"token": "ghi"})) == "ghi"
+    # Bearer header wins over the query parameter.
+    assert integ._provided_token(
+        _request_from(headers={"authorization": "Bearer hdr"},
+                      query={"token": "qry"})) == "hdr"
+    assert integ._provided_token(_request_from()) is None
+
+
+def test_token_matches_requires_configured_secret(monkeypatch):
+    monkeypatch.delenv(integ.GODS_EYE_VIEW_TOKEN_ENV, raising=False)
+    # No secret configured: nothing matches, even an empty presented token.
+    assert integ._token_matches(_request_from(query={"token": ""})) is False
+    assert integ._token_matches(_request_from(query={"token": "anything"})) is False
+
+
+def test_token_matches_compares_configured_to_presented(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "correct-horse")
+    assert integ._token_matches(_request_from(query={"token": "correct-horse"})) is True
+    assert integ._token_matches(
+        _request_from(headers={"authorization": "Bearer correct-horse"})) is True
+    assert integ._token_matches(_request_from(query={"token": "wrong"})) is False
+    assert integ._token_matches(_request_from()) is False

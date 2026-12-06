@@ -10,7 +10,10 @@ local file at ``CCTV_SOURCES_FILE`` (a filesystem path, read with readFileSync
 fetching its ``snapshotUrl`` directly — no code in God's Eye View has to change.
 This module turns the OpenEye cameras that have been given a location into
 exactly that catalog; the user saves it to the file God's Eye View reads and
-sees their own cameras on the globe.
+sees their own cameras on the globe. Each snapshot URL carries a shared-secret
+token (see backend/api/routes/integrations.py) that the snapshot endpoint
+requires — God's Eye View fetches the URL server-side, so the token stays off
+the browser.
 
 The schema of each entry matches God's Eye View's own source files (see
 ``config/cctv_sources.*.json`` there). Only ``id``, ``lat`` and ``lon`` are
@@ -46,14 +49,28 @@ def _finite_number(value: Any) -> bool:
     return math.isfinite(value)
 
 
-def snapshot_url_for(camera_id: str, public_base_url: str) -> str:
-    """Build the God's Eye View snapshot URL for one camera id."""
+def snapshot_url_for(
+    camera_id: str, public_base_url: str, token: Optional[str] = None
+) -> str:
+    """Build the God's Eye View snapshot URL for one camera id.
+
+    When ``token`` is given it is embedded as a ``token`` query parameter so the
+    snapshot endpoint can authenticate the request. God's Eye View fetches this
+    URL server-side (its Node frame proxy, not the browser), so the token does
+    not reach a browser's history, Referer or logs — it lives only in the
+    catalog file on the God's Eye View host.
+    """
     base = public_base_url.rstrip("/")
     path = SNAPSHOT_PATH_TEMPLATE.format(camera_id=quote(str(camera_id), safe=""))
-    return f"{base}{path}"
+    url = f"{base}{path}"
+    if token:
+        url += "?token=" + quote(str(token), safe="")
+    return url
 
 
-def camera_to_catalog_entry(camera: Any, public_base_url: str) -> Optional[dict]:
+def camera_to_catalog_entry(
+    camera: Any, public_base_url: str, token: Optional[str] = None
+) -> Optional[dict]:
     """
     Convert one camera to a God's Eye View catalog entry, or None.
 
@@ -62,7 +79,7 @@ def camera_to_catalog_entry(camera: Any, public_base_url: str) -> Optional[dict]
 
     ``camera`` is duck-typed: any object exposing ``camera_id``, ``latitude``,
     ``longitude`` and optionally ``heading_deg`` / ``fov_deg`` works, so this is
-    testable without the ORM.
+    testable without the ORM. ``token`` is embedded in the snapshot URL.
     """
     lat = getattr(camera, "latitude", None)
     lon = getattr(camera, "longitude", None)
@@ -70,7 +87,7 @@ def camera_to_catalog_entry(camera: Any, public_base_url: str) -> Optional[dict]
         return None
 
     camera_id = camera.camera_id
-    snapshot_url = snapshot_url_for(camera_id, public_base_url)
+    snapshot_url = snapshot_url_for(camera_id, public_base_url, token)
 
     fov = getattr(camera, "fov_deg", None)
     entry: dict = {
@@ -97,16 +114,17 @@ def camera_to_catalog_entry(camera: Any, public_base_url: str) -> Optional[dict]
 
 
 def build_gods_eye_view_catalog(
-    cameras: Iterable[Any], public_base_url: str
+    cameras: Iterable[Any], public_base_url: str, token: Optional[str] = None
 ) -> list[dict]:
     """
     Build the God's Eye View catalog (a list of entries) from cameras.
 
-    Cameras without a finite location are skipped. Order is preserved.
+    Cameras without a finite location are skipped. Order is preserved. ``token``
+    is embedded in each entry's snapshot URL for the endpoint to authenticate.
     """
     catalog: list[dict] = []
     for camera in cameras:
-        entry = camera_to_catalog_entry(camera, public_base_url)
+        entry = camera_to_catalog_entry(camera, public_base_url, token)
         if entry is not None:
             catalog.append(entry)
     return catalog

@@ -5,6 +5,7 @@
 Smart Home Integrations API Routes
 """
 
+import hmac
 import ipaddress
 import logging
 import os
@@ -227,33 +228,36 @@ async def sync_integrations(
 # generate it. God's Eye View's CCTV layer then fetches each camera's
 # snapshotUrl directly. See backend/core/gods_eye_view.py.
 #
-# The whole surface is inert unless OPENEYE_GODS_EYE_VIEW_ENABLED is set. Two
-# checks then gate every request, because the snapshot endpoint is deliberately
-# UNAUTHENTICATED: God's Eye View renders each camera as an <img>-style texture
-# fetched by the browser, which cannot attach a bearer token cross-origin, and
-# putting a credential in the URL is exactly what get_current_user_media refuses
-# to do (URLs leak into history, proxy logs and Referer headers).
+# The whole surface is inert unless OPENEYE_GODS_EYE_VIEW_ENABLED is set. When
+# it is, every request must carry a shared-secret credential, and two network
+# checks apply on top as defense in depth.
 #
-#   1. Peer address — the immediate TCP peer (request.client.host) must be
+#   1. Shared-secret token (the real credential) — OPENEYE_GODS_EYE_VIEW_TOKEN
+#      must be set, and every request must present it (Authorization: Bearer,
+#      the X-OpenEye-GEV-Token header, or a ?token= query parameter), compared
+#      with hmac.compare_digest. If the integration is enabled but no token is
+#      configured the endpoints fail closed (503) rather than fall back to
+#      network-location trust. The token can travel in the snapshot URL because
+#      God's Eye View fetches that URL SERVER-SIDE (its Node frame proxy, not
+#      the browser), so it never reaches browser history, Referer or logs — it
+#      lives only in the catalog file on the God's Eye View host. God's Eye
+#      View has no per-source header field, so the URL is the only channel a
+#      credential can ride for the snapshot fetch. Rotate by changing the env
+#      var and regenerating the catalog.
+#
+#   2. Peer address — the immediate TCP peer (request.client.host) must be
 #      loopback or a private/link-local address. Forwarded headers
-#      (X-Forwarded-For) are deliberately NOT trusted: they are attacker-set on
-#      a direct connection. This means the bridge MUST NOT be run behind a
-#      public-facing reverse proxy — the proxy would be the peer and every
-#      internet client would look local. Keep OpenEye bound to the LAN.
+#      (X-Forwarded-For) are deliberately NOT trusted. The bridge should not run
+#      behind a public-facing reverse proxy — the proxy would be the peer and
+#      every internet client would look local.
 #
-#   2. Host header — must match an allowlist derived from the configured public
-#      base URL (plus loopback names). This is what defeats DNS rebinding: a
-#      malicious page that re-points its own hostname at the OpenEye host still
-#      sends Host: attacker.example, which is rejected here even though the
-#      browser's peer IP is local. Without this check the peer-address gate
-#      alone is bypassable from any site the user visits.
+#   3. Host header — must match an allowlist derived from the configured public
+#      base URL (plus loopback names), which defeats DNS rebinding.
 #
-# Binding to the LAN and pinning the Host is the trade that keeps private camera
-# frames reachable by God's Eye View on the same network without a credential in
-# a URL. For same-host-only access, bind the OpenEye listener itself to loopback
-# (e.g. uvicorn --host 127.0.0.1): OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL is not
-# an access control — a LAN client can reach OpenEye's LAN address while sending
-# "Host: localhost", which passes both the peer and Host checks.
+# For same-host-only access, bind the OpenEye listener itself to loopback (e.g.
+# uvicorn --host 127.0.0.1): OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL is not an
+# access control — a LAN client can reach OpenEye's LAN address while sending
+# "Host: localhost", which passes both network checks (the token still stops it).
 
 from backend.core.gods_eye_view import build_gods_eye_view_catalog
 from backend.core.live_frame import get_live_frame
@@ -264,6 +268,8 @@ from backend.database import models
 GODS_EYE_VIEW_ENABLED_ENV = "OPENEYE_GODS_EYE_VIEW_ENABLED"
 GODS_EYE_VIEW_BASE_URL_ENV = "OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL"
 GODS_EYE_VIEW_ALLOWED_HOSTS_ENV = "OPENEYE_GODS_EYE_VIEW_ALLOWED_HOSTS"
+GODS_EYE_VIEW_TOKEN_ENV = "OPENEYE_GODS_EYE_VIEW_TOKEN"
+GODS_EYE_VIEW_TOKEN_HEADER = "x-openeye-gev-token"
 _DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
 # Loopback names always accepted — same-host is the baseline supported setup.
 _ALWAYS_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -277,6 +283,30 @@ def _gods_eye_view_enabled() -> bool:
 
 def _gods_eye_view_base_url() -> str:
     return os.getenv(GODS_EYE_VIEW_BASE_URL_ENV, _DEFAULT_PUBLIC_BASE_URL)
+
+
+def _gods_eye_view_token() -> str:
+    return os.getenv(GODS_EYE_VIEW_TOKEN_ENV, "").strip()
+
+
+def _provided_token(request: Request):
+    """The caller's token from the Authorization header, the dedicated header,
+    or the token query parameter — in that order."""
+    auth = request.headers.get("authorization", "")
+    if auth[:7].lower() == "bearer ":
+        return auth[7:].strip()
+    header_token = request.headers.get(GODS_EYE_VIEW_TOKEN_HEADER)
+    if header_token:
+        return header_token.strip()
+    return request.query_params.get("token")
+
+
+def _token_matches(request: Request) -> bool:
+    """Constant-time comparison of the configured token to the one presented."""
+    configured = _gods_eye_view_token()
+    if not configured:
+        return False
+    return hmac.compare_digest(configured, _provided_token(request) or "")
 
 
 def _allowed_hosts() -> set:
@@ -343,12 +373,29 @@ def _camera_is_published(camera_row) -> bool:
 
 
 def _guard_gods_eye_view(request: Request) -> None:
-    """Enforce the opt-in flag, the local/LAN peer, and the Host allowlist."""
+    """Enforce, in order: the opt-in flag, a configured shared-secret token, a
+    valid token on the request, then the local/LAN peer and Host allowlist."""
     if not _gods_eye_view_enabled():
         # 404, not 403: when the integration is off the endpoint should look
         # like it does not exist rather than advertise a disabled feature.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    if not _gods_eye_view_token():
+        # Enabled but no secret configured: fail closed rather than fall back to
+        # network-location trust as the only gate.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The God's Eye View bridge is enabled but "
+                f"{GODS_EYE_VIEW_TOKEN_ENV} is not set. Set a shared secret to "
+                "use it."
+            ),
+        )
+    if not _token_matches(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing or invalid God's Eye View token.",
+        )
     if not _client_is_local(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -374,10 +421,12 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     """
     God's Eye View CCTV catalog of OpenEye cameras that have a location.
 
-    God's Eye View's CCTV_SOURCES_FILE is a path to a local JSON file, not a
-    URL, so save this response to that file (for example, curl it there) rather
-    than pointing the variable at this endpoint. Cameras without a
-    latitude/longitude are omitted.
+    Requires the shared-secret token (send it as a header or ?token=). God's
+    Eye View's CCTV_SOURCES_FILE is a path to a local JSON file, not a URL, so
+    save this response to that file (for example, curl it there with the token)
+    rather than pointing the variable at this endpoint. Each entry's snapshot
+    URL already embeds the token. Cameras without a latitude/longitude are
+    omitted.
     """
     _guard_gods_eye_view(request)
     cameras = (
@@ -385,7 +434,9 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
         .filter(models.Camera.is_active.is_(True))
         .all()
     )
-    catalog = build_gods_eye_view_catalog(cameras, _gods_eye_view_base_url())
+    catalog = build_gods_eye_view_catalog(
+        cameras, _gods_eye_view_base_url(), _gods_eye_view_token()
+    )
     return JSONResponse(content=catalog)
 
 
@@ -396,8 +447,8 @@ def gods_eye_view_snapshot(
     """
     Current JPEG frame for one camera, for God's Eye View's CCTV layer.
 
-    Unauthenticated by necessity (see the section comment) and therefore locked
-    to local/LAN callers with a pinned Host. Serves only cameras that are
+    Requires the shared-secret token (see the section comment), with the
+    local/LAN peer and Host checks on top. Serves only cameras that are
     published to the catalog — active and located — so it exposes exactly the
     cameras the user put on the globe and no others. Never reads the capture
     device directly: get_live_frame returns an already-published frame, or 503
