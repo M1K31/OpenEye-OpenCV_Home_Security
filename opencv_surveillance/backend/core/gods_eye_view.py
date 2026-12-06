@@ -4,12 +4,13 @@
 Export OpenEye cameras as a God's Eye View CCTV catalog.
 
 God's Eye View (https://github.com/bilawalsidhu/gods-eye-view, MIT) is a 3D
-globe that renders public cameras. Its CCTV layer reads a JSON catalog named by
-the ``CCTV_SOURCES_FILE`` env var, and a camera whose ``feedType`` is ``image``
-is shown by fetching its ``snapshotUrl`` directly — no code in God's Eye View
-has to change. This module turns the OpenEye cameras that have been given a
-location into exactly that catalog, so a user who runs their own God's Eye View
-checkout can point it at OpenEye and see their own cameras on the globe.
+globe that renders public cameras. Its CCTV layer reads a JSON catalog from the
+local file at ``CCTV_SOURCES_FILE`` (a filesystem path, read with readFileSync
+— not an HTTP URL), and a camera whose ``feedType`` is ``image`` is shown by
+fetching its ``snapshotUrl`` directly — no code in God's Eye View has to change.
+This module turns the OpenEye cameras that have been given a location into
+exactly that catalog; the user saves it to the file God's Eye View reads and
+sees their own cameras on the globe.
 
 The schema of each entry matches God's Eye View's own source files (see
 ``config/cctv_sources.*.json`` there). Only ``id``, ``lat`` and ``lon`` are

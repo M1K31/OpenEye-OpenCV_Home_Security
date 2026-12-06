@@ -221,9 +221,11 @@ async def sync_integrations(
 #
 # Export located cameras as a God's Eye View (https://github.com/bilawalsidhu/
 # gods-eye-view, MIT) CCTV catalog so a user can see their own cameras on that
-# 3D globe. God's Eye View itself is not modified: the user sets its
-# CCTV_SOURCES_FILE at the catalog endpoint below, and its CCTV layer fetches
-# each camera's snapshotUrl directly. See backend/core/gods_eye_view.py.
+# 3D globe. God's Eye View itself is not modified: its CCTV_SOURCES_FILE is a
+# path to a local JSON file (read with fs.readFileSync, not fetched), so the
+# user saves this catalog to that file — the endpoint below is a convenience to
+# generate it. God's Eye View's CCTV layer then fetches each camera's
+# snapshotUrl directly. See backend/core/gods_eye_view.py.
 #
 # The whole surface is inert unless OPENEYE_GODS_EYE_VIEW_ENABLED is set. Two
 # checks then gate every request, because the snapshot endpoint is deliberately
@@ -248,8 +250,10 @@ async def sync_integrations(
 #
 # Binding to the LAN and pinning the Host is the trade that keeps private camera
 # frames reachable by God's Eye View on the same network without a credential in
-# a URL. For a stronger posture, set OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL to a
-# loopback host so only same-host callers pass.
+# a URL. For same-host-only access, bind the OpenEye listener itself to loopback
+# (e.g. uvicorn --host 127.0.0.1): OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL is not
+# an access control — a LAN client can reach OpenEye's LAN address while sending
+# "Host: localhost", which passes both the peer and Host checks.
 
 from backend.core.gods_eye_view import build_gods_eye_view_catalog
 from backend.core.live_frame import get_live_frame
@@ -370,8 +374,10 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     """
     God's Eye View CCTV catalog of OpenEye cameras that have a location.
 
-    Point God's Eye View's CCTV_SOURCES_FILE at this URL (or save the response
-    to the file it reads). Cameras without a latitude/longitude are omitted.
+    God's Eye View's CCTV_SOURCES_FILE is a path to a local JSON file, not a
+    URL, so save this response to that file (for example, curl it there) rather
+    than pointing the variable at this endpoint. Cameras without a
+    latitude/longitude are omitted.
     """
     _guard_gods_eye_view(request)
     cameras = (
@@ -383,7 +389,7 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     return JSONResponse(content=catalog)
 
 
-@router.get("/integrations/gods-eye-view/cameras/{camera_id}/snapshot.jpg")
+@router.get("/integrations/gods-eye-view/cameras/{camera_id:path}/snapshot.jpg")
 def gods_eye_view_snapshot(
     camera_id: str, request: Request, db: Session = Depends(get_db)
 ):

@@ -4,8 +4,9 @@
 Tests for the God's Eye View catalog export (backend/core/gods_eye_view.py) and
 the opt-in / local-only guard helpers on the integration routes.
 
-The catalog is what a user points God's Eye View's CCTV_SOURCES_FILE at, so the
-entry schema and the omit-when-unlocated rule are the contract these tests pin.
+The catalog is what a user saves to the local file God's Eye View's
+CCTV_SOURCES_FILE points at, so the entry schema and the omit-when-unlocated
+rule are the contract these tests pin.
 """
 from types import SimpleNamespace
 

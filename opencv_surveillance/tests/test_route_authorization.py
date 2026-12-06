@@ -91,7 +91,7 @@ PUBLIC_ROUTES = {
     # additionally serves only cameras published to the catalog (active +
     # located). See backend/api/routes/integrations.py.
     ("GET", "/api/integrations/gods-eye-view/catalog.json"),
-    ("GET", "/api/integrations/gods-eye-view/cameras/{camera_id}/snapshot.jpg"),
+    ("GET", "/api/integrations/gods-eye-view/cameras/{camera_id:path}/snapshot.jpg"),
 
     # --- WebSockets: authenticated before accept() ---------------------------
     # A WebSocket route cannot express auth as a dependency the way an HTTP
