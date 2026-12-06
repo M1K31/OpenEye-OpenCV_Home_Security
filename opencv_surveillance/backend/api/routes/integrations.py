@@ -5,10 +5,16 @@
 Smart Home Integrations API Routes
 """
 
+import ipaddress
 import logging
+import os
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import cv2
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 from typing import Optional
 
 from backend.core.auth import get_current_active_user, require_admin
@@ -207,3 +213,180 @@ async def sync_integrations(
         skipped=skipped,
         conflicts=conflicts
     )
+
+
+# ============================================================================
+# GOD'S EYE VIEW BRIDGE (v3.12.0)
+# ============================================================================
+#
+# Export located cameras as a God's Eye View (https://github.com/bilawalsidhu/
+# gods-eye-view, MIT) CCTV catalog so a user can see their own cameras on that
+# 3D globe. God's Eye View itself is not modified: the user sets its
+# CCTV_SOURCES_FILE at the catalog endpoint below, and its CCTV layer fetches
+# each camera's snapshotUrl directly. See backend/core/gods_eye_view.py.
+#
+# The whole surface is inert unless OPENEYE_GODS_EYE_VIEW_ENABLED is set. Two
+# checks then gate every request, because the snapshot endpoint is deliberately
+# UNAUTHENTICATED: God's Eye View renders each camera as an <img>-style texture
+# fetched by the browser, which cannot attach a bearer token cross-origin, and
+# putting a credential in the URL is exactly what get_current_user_media refuses
+# to do (URLs leak into history, proxy logs and Referer headers).
+#
+#   1. Peer address — the immediate TCP peer (request.client.host) must be
+#      loopback or a private/link-local address. Forwarded headers
+#      (X-Forwarded-For) are deliberately NOT trusted: they are attacker-set on
+#      a direct connection. This means the bridge MUST NOT be run behind a
+#      public-facing reverse proxy — the proxy would be the peer and every
+#      internet client would look local. Keep OpenEye bound to the LAN.
+#
+#   2. Host header — must match an allowlist derived from the configured public
+#      base URL (plus loopback names). This is what defeats DNS rebinding: a
+#      malicious page that re-points its own hostname at the OpenEye host still
+#      sends Host: attacker.example, which is rejected here even though the
+#      browser's peer IP is local. Without this check the peer-address gate
+#      alone is bypassable from any site the user visits.
+#
+# Binding to the LAN and pinning the Host is the trade that keeps private camera
+# frames reachable by God's Eye View on the same network without a credential in
+# a URL. For a stronger posture, set OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL to a
+# loopback host so only same-host callers pass.
+
+from backend.core.gods_eye_view import build_gods_eye_view_catalog
+from backend.core.live_frame import get_live_frame
+from backend.core.camera_manager import manager as camera_manager
+from backend.database.session import get_db
+from backend.database import models
+
+GODS_EYE_VIEW_ENABLED_ENV = "OPENEYE_GODS_EYE_VIEW_ENABLED"
+GODS_EYE_VIEW_BASE_URL_ENV = "OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL"
+GODS_EYE_VIEW_ALLOWED_HOSTS_ENV = "OPENEYE_GODS_EYE_VIEW_ALLOWED_HOSTS"
+_DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
+# Loopback names always accepted — same-host is the baseline supported setup.
+_ALWAYS_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _gods_eye_view_enabled() -> bool:
+    return os.getenv(GODS_EYE_VIEW_ENABLED_ENV, "false").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+def _gods_eye_view_base_url() -> str:
+    return os.getenv(GODS_EYE_VIEW_BASE_URL_ENV, _DEFAULT_PUBLIC_BASE_URL)
+
+
+def _allowed_hosts() -> set:
+    """Hostnames a request's Host header may carry: loopback, the configured
+    public base URL's host, and any extra hosts the operator allowlists."""
+    hosts = set(_ALWAYS_ALLOWED_HOSTS)
+    base_host = urlsplit(_gods_eye_view_base_url()).hostname
+    if base_host:
+        hosts.add(base_host.lower())
+    for extra in os.getenv(GODS_EYE_VIEW_ALLOWED_HOSTS_ENV, "").split(","):
+        extra = extra.strip().lower()
+        if extra:
+            hosts.add(extra)
+    return hosts
+
+
+def _request_host(request: Request):
+    """Hostname from the request's Host header, port and IPv6 brackets stripped."""
+    host_header = request.headers.get("host", "").strip()
+    if not host_header:
+        return None
+    # Parsing with a leading "//" makes urlsplit treat the value as authority,
+    # so "[::1]:8000" and "host:8000" both yield just the hostname.
+    return urlsplit("//" + host_header).hostname
+
+
+def _client_is_local(request: Request) -> bool:
+    """True when the request comes from loopback or a private/link-local address."""
+    client = request.client
+    if client is None or not client.host:
+        return False
+    try:
+        ip = ipaddress.ip_address(client.host)
+    except ValueError:
+        return False
+    # Unwrap IPv4-mapped IPv6 (e.g. ::ffff:192.168.1.5) so the LAN check sees
+    # the real address rather than treating the mapped form as global.
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
+def _host_is_allowed(request: Request) -> bool:
+    """True when the Host header matches the allowlist (anti-DNS-rebinding)."""
+    host = _request_host(request)
+    return host is not None and host.lower() in _allowed_hosts()
+
+
+def _guard_gods_eye_view(request: Request) -> None:
+    """Enforce the opt-in flag, the local/LAN peer, and the Host allowlist."""
+    if not _gods_eye_view_enabled():
+        # 404, not 403: when the integration is off the endpoint should look
+        # like it does not exist rather than advertise a disabled feature.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    if not _client_is_local(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "The God's Eye View bridge serves only local or LAN clients. "
+                "Run God's Eye View on the same host or network as OpenEye."
+            ),
+        )
+    if not _host_is_allowed(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Unrecognized Host header. The God's Eye View bridge only "
+                "answers requests addressed to its configured host "
+                f"({GODS_EYE_VIEW_BASE_URL_ENV}); add others via "
+                f"{GODS_EYE_VIEW_ALLOWED_HOSTS_ENV}."
+            ),
+        )
+
+
+@router.get("/integrations/gods-eye-view/catalog.json")
+def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
+    """
+    God's Eye View CCTV catalog of OpenEye cameras that have a location.
+
+    Point God's Eye View's CCTV_SOURCES_FILE at this URL (or save the response
+    to the file it reads). Cameras without a latitude/longitude are omitted.
+    """
+    _guard_gods_eye_view(request)
+    cameras = (
+        db.query(models.Camera)
+        .filter(models.Camera.is_active.is_(True))
+        .all()
+    )
+    catalog = build_gods_eye_view_catalog(cameras, _gods_eye_view_base_url())
+    return JSONResponse(content=catalog)
+
+
+@router.get("/integrations/gods-eye-view/cameras/{camera_id}/snapshot.jpg")
+def gods_eye_view_snapshot(camera_id: str, request: Request):
+    """
+    Current JPEG frame for one camera, for God's Eye View's CCTV layer.
+
+    Unauthenticated by necessity (see the section comment) and therefore locked
+    to local/LAN callers. Never reads the capture device directly: get_live_frame
+    returns only an already-published frame, or 503 when none is fresh.
+    """
+    _guard_gods_eye_view(request)
+    camera = camera_manager.get_camera(camera_id)
+    if camera is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Camera '{camera_id}' is not registered or not running.",
+        )
+    frame = get_live_frame(camera, camera_id)
+    ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Failed to encode a frame for camera '{camera_id}'.",
+        )
+    return Response(content=buffer.tobytes(), media_type="image/jpeg")

@@ -1,0 +1,172 @@
+# Copyright (c) 2025 Mikel Smart
+# This file is part of OpenEye-OpenCV_Home_Security
+"""
+Tests for the God's Eye View catalog export (backend/core/gods_eye_view.py) and
+the opt-in / local-only guard helpers on the integration routes.
+
+The catalog is what a user points God's Eye View's CCTV_SOURCES_FILE at, so the
+entry schema and the omit-when-unlocated rule are the contract these tests pin.
+"""
+from types import SimpleNamespace
+
+import pytest
+
+from backend.core.gods_eye_view import (
+    DEFAULT_FOV_DEG,
+    build_gods_eye_view_catalog,
+    camera_to_catalog_entry,
+    snapshot_url_for,
+)
+
+BASE_URL = "http://openeye.local:8000"
+
+
+def _camera(camera_id="front_door", latitude=40.0, longitude=-73.0,
+            heading_deg=90.0, fov_deg=60.0):
+    return SimpleNamespace(
+        camera_id=camera_id,
+        latitude=latitude,
+        longitude=longitude,
+        heading_deg=heading_deg,
+        fov_deg=fov_deg,
+    )
+
+
+def test_located_camera_produces_full_entry():
+    entry = camera_to_catalog_entry(_camera(), BASE_URL)
+    assert entry is not None
+    assert entry["id"] == "openeye-front_door"
+    assert entry["name"] == "front_door"
+    assert entry["feedType"] == "image"
+    assert entry["provider"] == "OpenEye"
+    assert entry["sourceKind"] == "openeye"
+    assert entry["lat"] == 40.0
+    assert entry["lon"] == -73.0
+    assert entry["fovDeg"] == 60.0
+    assert entry["headingDeg"] == 90.0
+    assert entry["headingConfidence"] == "high"
+    # url and snapshotUrl both point at this camera's snapshot endpoint.
+    expected = (
+        "http://openeye.local:8000"
+        "/api/integrations/gods-eye-view/cameras/front_door/snapshot.jpg"
+    )
+    assert entry["snapshotUrl"] == expected
+    assert entry["url"] == expected
+
+
+def test_camera_without_coordinates_is_omitted():
+    assert camera_to_catalog_entry(_camera(latitude=None), BASE_URL) is None
+    assert camera_to_catalog_entry(_camera(longitude=None), BASE_URL) is None
+
+
+def test_nan_coordinate_is_omitted():
+    assert camera_to_catalog_entry(_camera(latitude=float("nan")), BASE_URL) is None
+
+
+def test_missing_heading_leaves_heading_keys_out():
+    entry = camera_to_catalog_entry(_camera(heading_deg=None), BASE_URL)
+    assert entry is not None
+    assert "headingDeg" not in entry
+    assert "headingConfidence" not in entry
+
+
+def test_missing_fov_falls_back_to_default():
+    entry = camera_to_catalog_entry(_camera(fov_deg=None), BASE_URL)
+    assert entry is not None
+    assert entry["fovDeg"] == DEFAULT_FOV_DEG
+
+
+def test_bool_is_not_treated_as_a_coordinate():
+    # A stray True must not be read as the number 1.0 and placed on the globe.
+    assert camera_to_catalog_entry(_camera(latitude=True), BASE_URL) is None
+
+
+def test_snapshot_url_strips_trailing_slash_and_encodes_id():
+    url = snapshot_url_for("cam/with space", "http://host:8000/")
+    assert url == (
+        "http://host:8000"
+        "/api/integrations/gods-eye-view/cameras/cam%2Fwith%20space/snapshot.jpg"
+    )
+
+
+def test_build_catalog_filters_and_preserves_order():
+    cameras = [
+        _camera(camera_id="a"),
+        _camera(camera_id="b", latitude=None),   # omitted
+        _camera(camera_id="c"),
+    ]
+    catalog = build_gods_eye_view_catalog(cameras, BASE_URL)
+    assert [e["id"] for e in catalog] == ["openeye-a", "openeye-c"]
+
+
+def test_build_catalog_empty_when_nothing_located():
+    cameras = [_camera(camera_id="a", latitude=None, longitude=None)]
+    assert build_gods_eye_view_catalog(cameras, BASE_URL) == []
+
+
+# --- Integration-route guard helpers ---------------------------------------
+
+from backend.api.routes import integrations as integ
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("true", True), ("1", True), ("yes", True), ("on", True), ("TRUE", True),
+    ("false", False), ("0", False), ("", False), ("nope", False),
+])
+def test_enabled_flag_reads_env(monkeypatch, value, expected):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ENABLED_ENV, value)
+    assert integ._gods_eye_view_enabled() is expected
+
+
+def test_enabled_flag_defaults_off(monkeypatch):
+    monkeypatch.delenv(integ.GODS_EYE_VIEW_ENABLED_ENV, raising=False)
+    assert integ._gods_eye_view_enabled() is False
+
+
+def _request_from(peer_host, host_header=None):
+    client = None if peer_host is None else SimpleNamespace(host=peer_host)
+    headers = {} if host_header is None else {"host": host_header}
+    return SimpleNamespace(client=client, headers=headers)
+
+
+@pytest.mark.parametrize("host,expected", [
+    ("127.0.0.1", True),
+    ("::1", True),
+    ("192.168.1.50", True),
+    ("10.0.0.4", True),
+    ("169.254.1.1", True),          # link-local
+    ("::ffff:192.168.1.5", True),   # IPv4-mapped private
+    ("8.8.8.8", False),             # public
+    ("::ffff:8.8.8.8", False),      # IPv4-mapped public
+    ("not-an-ip", False),
+    (None, False),
+])
+def test_client_is_local(host, expected):
+    assert integ._client_is_local(_request_from(host)) is expected
+
+
+def test_request_host_strips_port_and_brackets():
+    assert integ._request_host(_request_from("127.0.0.1", "openeye.local:8000")) == "openeye.local"
+    assert integ._request_host(_request_from("127.0.0.1", "[::1]:8000")) == "::1"
+    assert integ._request_host(_request_from("127.0.0.1", "")) is None
+
+
+def test_host_allowlist_accepts_loopback_and_configured_base(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_BASE_URL_ENV, "http://openeye.local:8000")
+    monkeypatch.delenv(integ.GODS_EYE_VIEW_ALLOWED_HOSTS_ENV, raising=False)
+    assert integ._host_is_allowed(_request_from("192.168.1.9", "openeye.local:8000")) is True
+    assert integ._host_is_allowed(_request_from("127.0.0.1", "localhost:8000")) is True
+
+
+def test_host_allowlist_rejects_dns_rebinding_host(monkeypatch):
+    # The DNS-rebinding case: peer IP is local, but the Host is the attacker's.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_BASE_URL_ENV, "http://openeye.local:8000")
+    monkeypatch.delenv(integ.GODS_EYE_VIEW_ALLOWED_HOSTS_ENV, raising=False)
+    assert integ._host_is_allowed(_request_from("127.0.0.1", "evil.example.com")) is False
+    assert integ._host_is_allowed(_request_from("127.0.0.1", None)) is False
+
+
+def test_host_allowlist_honors_extra_env(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_BASE_URL_ENV, "http://openeye.local:8000")
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_HOSTS_ENV, "nas.home, globe.home")
+    assert integ._host_is_allowed(_request_from("10.0.0.5", "globe.home:8000")) is True

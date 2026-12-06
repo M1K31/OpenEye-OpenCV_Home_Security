@@ -434,6 +434,17 @@ class Camera(Base):
     overlay_font_size = Column(Integer, default=1)  # Font scale 1-3
     overlay_font_color = Column(String, default="white")  # white, yellow, cyan, green, red
 
+    # --- Map location (v3.12) -----------------------------------------------
+    # Optional geographic pose, read only by the opt-in God's Eye View export
+    # (backend/core/gods_eye_view.py). On that 3D globe a camera is a point that
+    # needs a position, and — to draw the cone of what it can see — the direction
+    # it faces and how wide its lens is. Null for every camera until a user fills
+    # it in; a camera with no latitude/longitude is simply left off the globe.
+    latitude = Column(Float, nullable=True)      # WGS84 decimal degrees, -90..90
+    longitude = Column(Float, nullable=True)     # WGS84 decimal degrees, -180..180
+    heading_deg = Column(Float, nullable=True)   # Compass bearing the lens faces, 0..360
+    fov_deg = Column(Float, nullable=True)       # Horizontal field of view, degrees
+
     # Metadata
     created_at = Column(DateTime, default=datetime.utcnow)
     last_active_at = Column(

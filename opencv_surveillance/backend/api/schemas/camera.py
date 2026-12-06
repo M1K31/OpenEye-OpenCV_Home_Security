@@ -94,6 +94,16 @@ class CameraBase(BaseModel):
         "none", pattern="^(none|low|medium|high)$")
     noise_reduction_strength: Optional[int] = Field(0, ge=0, le=100)
 
+    # Map location (optional; used by the God's Eye View catalog export)
+    latitude: Optional[float] = Field(
+        None, ge=-90.0, le=90.0, description="WGS84 latitude in decimal degrees")
+    longitude: Optional[float] = Field(
+        None, ge=-180.0, le=180.0, description="WGS84 longitude in decimal degrees")
+    heading_deg: Optional[float] = Field(
+        None, ge=0.0, le=360.0, description="Compass bearing the camera faces, degrees")
+    fov_deg: Optional[float] = Field(
+        None, ge=1.0, le=180.0, description="Horizontal field of view, degrees")
+
 
 class CameraCreate(CameraBase):
     """Schema for creating a new camera"""
@@ -151,6 +161,12 @@ class CameraUpdate(BaseModel):
     saturation: Optional[float] = Field(None, ge=0.0, le=2.0)
     sharpness: Optional[str] = Field(None, pattern="^(none|low|medium|high)$")
     noise_reduction_strength: Optional[int] = Field(None, ge=0, le=100)
+
+    # Map location (optional; used by the God's Eye View catalog export)
+    latitude: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    heading_deg: Optional[float] = Field(None, ge=0.0, le=360.0)
+    fov_deg: Optional[float] = Field(None, ge=1.0, le=180.0)
 
     # Overlay settings (timestamp and custom text)
     overlay_enabled: Optional[bool] = None
