@@ -276,8 +276,6 @@ async def sync_integrations(
 # uvicorn --host 127.0.0.1): OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL is not an
 # access control — a LAN client can reach OpenEye's LAN address while sending
 # "Host: localhost", which passes both network checks (the token still stops it).
-#
-# (The imports this section needs live at the top of the file.)
 
 GODS_EYE_VIEW_ENABLED_ENV = "OPENEYE_GODS_EYE_VIEW_ENABLED"
 GODS_EYE_VIEW_BASE_URL_ENV = "OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL"
