@@ -243,22 +243,24 @@ def test_only_located_active_cameras_are_published():
 
 # --- Shared-secret token authentication ------------------------------------
 
-def test_provided_token_reads_bearer_then_custom_header_only():
-    assert integ._provided_token(
-        _request_from(headers={"authorization": "Bearer abc"})) == "abc"
-    assert integ._provided_token(
-        _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "def"})) == "def"
-    # Bearer header wins over the custom header.
-    assert integ._provided_token(
+def test_provided_tokens_collects_both_headers():
+    assert integ._provided_tokens(
+        _request_from(headers={"authorization": "Bearer abc"})) == ["abc"]
+    assert integ._provided_tokens(
+        _request_from(headers={integ.GODS_EYE_VIEW_TOKEN_HEADER: "def"})) == ["def"]
+    # Both headers are returned (not first-wins), so a proxy-injected
+    # Authorization header can't mask a correct dedicated-header token.
+    assert integ._provided_tokens(
         _request_from(headers={"authorization": "Bearer hdr",
-                               integ.GODS_EYE_VIEW_TOKEN_HEADER: "other"})) == "hdr"
-    assert integ._provided_token(_request_from()) is None
+                               integ.GODS_EYE_VIEW_TOKEN_HEADER: "other"})) == [
+        "hdr", "other"]
+    assert integ._provided_tokens(_request_from()) == []
 
 
-def test_provided_token_ignores_query_string():
+def test_provided_tokens_ignores_query_string():
     # The reusable master token must never be read from the URL — a query token
     # would end up in access logs. Only headers are honored.
-    assert integ._provided_token(_request_from(query={"token": "ghi"})) is None
+    assert integ._provided_tokens(_request_from(query={"token": "ghi"})) == []
 
 
 def test_token_matches_requires_configured_secret(monkeypatch):
@@ -281,6 +283,14 @@ def test_token_matches_compares_configured_to_presented(monkeypatch):
     # A correct token in the query string must NOT authenticate.
     assert integ._token_matches(_request_from(query={"token": "correct-horse"})) is False
     assert integ._token_matches(_request_from()) is False
+
+
+def test_token_matches_tries_both_headers(monkeypatch):
+    # A wrong Authorization bearer must not mask a correct dedicated header.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "correct-horse")
+    assert integ._token_matches(
+        _request_from(headers={"authorization": "Bearer wrong",
+                               integ.GODS_EYE_VIEW_TOKEN_HEADER: "correct-horse"})) is True
 
 
 def test_token_matches_rejects_non_ascii_without_raising(monkeypatch):

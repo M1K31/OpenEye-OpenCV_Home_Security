@@ -306,36 +306,41 @@ def _gods_eye_view_token() -> str:
     return os.getenv(GODS_EYE_VIEW_TOKEN_ENV, "").strip()
 
 
-def _provided_token(request: Request):
-    """The caller's token from the Authorization header or the dedicated header,
-    in that order.
+def _provided_tokens(request: Request) -> list:
+    """Every token the caller presented: the Authorization bearer value and the
+    dedicated X-OpenEye-GEV-Token header. Both are returned (not first-wins) so a
+    proxy that injects its own Authorization header cannot mask a correct
+    dedicated-header token.
 
     Deliberately NOT read from the query string. The master token authorizes
     catalog.json and every published camera, so it must never ride in a URL
     where access logs would retain a reusable credential. Per-camera snapshot
     access uses the scoped ?sig= signature instead (_snapshot_signature_matches).
     """
+    tokens = []
     auth = request.headers.get("authorization", "")
     if auth[:7].lower() == "bearer ":
-        return auth[7:].strip()
+        tokens.append(auth[7:].strip())
     header_token = request.headers.get(GODS_EYE_VIEW_TOKEN_HEADER)
     if header_token:
-        return header_token.strip()
-    return None
+        tokens.append(header_token.strip())
+    return tokens
 
 
 def _token_matches(request: Request) -> bool:
-    """Constant-time comparison of the configured token to the one presented.
+    """True when any presented token equals the configured one.
 
-    Both sides are compared as bytes: hmac.compare_digest raises TypeError on a
-    non-ASCII str, which would surface as a 500 instead of a clean rejection.
+    Each candidate is compared in constant time, and both sides as bytes:
+    hmac.compare_digest raises TypeError on a non-ASCII str, which would surface
+    as a 500 instead of a clean rejection.
     """
     configured = _gods_eye_view_token()
     if not configured:
         return False
-    presented = _provided_token(request) or ""
-    return hmac.compare_digest(
-        configured.encode("utf-8"), presented.encode("utf-8")
+    configured_bytes = configured.encode("utf-8")
+    return any(
+        hmac.compare_digest(configured_bytes, presented.encode("utf-8"))
+        for presented in _provided_tokens(request)
     )
 
 
@@ -422,23 +427,46 @@ def _camera_is_published(camera_row) -> bool:
 
 
 def _guard_gods_eye_view(request: Request, camera_id: Optional[str] = None) -> None:
-    """Enforce, in order: the opt-in flag, a configured shared-secret token, a
-    valid credential on the request, then the local/LAN peer and Host allowlist.
+    """Enforce, in order: the opt-in flag, the local/LAN peer and Host allowlist,
+    a configured shared-secret token, then a valid credential on the request.
 
-    The credential is the master token for every endpoint; when ``camera_id`` is
-    given (the snapshot endpoint) a valid per-camera ``?sig=`` signature is also
-    accepted, so the catalog can authenticate the fetch without carrying the
-    secret in the URL.
+    The cheap network checks run BEFORE the token-configuration and credential
+    checks on purpose. That way an off-LAN or wrong-Host caller is rejected
+    without learning whether the bridge is enabled-but-misconfigured and without
+    getting to probe the token or a signature — only a trusted-network caller
+    ever reaches those. The credential is the master token for every endpoint;
+    when ``camera_id`` is given (the snapshot endpoint) a valid per-camera
+    ``?sig=`` signature is also accepted, so the catalog can authenticate the
+    fetch without carrying the secret in the URL.
     """
     if not _gods_eye_view_enabled():
         # 404, not 403: when the integration is off the endpoint should look
         # like it does not exist rather than advertise a disabled feature.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    if not _client_is_local(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "The God's Eye View bridge serves only local or LAN clients. "
+                "Run God's Eye View on the same host or network as OpenEye."
+            ),
+        )
+    if not _host_is_allowed(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Unrecognized Host header. The God's Eye View bridge only "
+                "answers requests addressed to its configured host "
+                f"({GODS_EYE_VIEW_BASE_URL_ENV}); add others via "
+                f"{GODS_EYE_VIEW_ALLOWED_HOSTS_ENV}."
+            ),
+        )
     token = _gods_eye_view_token()
     if not token:
         # Enabled but no secret configured: fail closed rather than fall back to
-        # network-location trust as the only gate.
+        # network-location trust as the only gate. Only a trusted-network caller
+        # reaches this, so the detail does not leak to arbitrary clients.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
@@ -464,24 +492,6 @@ def _guard_gods_eye_view(request: Request, camera_id: Optional[str] = None) -> N
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Missing or invalid God's Eye View credential.",
-        )
-    if not _client_is_local(request):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "The God's Eye View bridge serves only local or LAN clients. "
-                "Run God's Eye View on the same host or network as OpenEye."
-            ),
-        )
-    if not _host_is_allowed(request):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Unrecognized Host header. The God's Eye View bridge only "
-                "answers requests addressed to its configured host "
-                f"({GODS_EYE_VIEW_BASE_URL_ENV}); add others via "
-                f"{GODS_EYE_VIEW_ALLOWED_HOSTS_ENV}."
-            ),
         )
 
 

@@ -138,6 +138,25 @@ def test_bad_host_returns_403(monkeypatch):
     assert c.get(CATALOG, headers=_bearer()).status_code == 403
 
 
+def test_network_check_precedes_config_disclosure(monkeypatch):
+    # A non-local caller hitting an enabled-but-unconfigured bridge must get the
+    # peer 403, NOT the 503 that would reveal the bridge is enabled and
+    # misconfigured. (Network checks run before the token-config check.)
+    c = _client(monkeypatch, token=None, local_peer=False)
+    assert c.get(CATALOG, headers=_bearer()).status_code == 403
+
+
+def test_dedicated_header_authenticates_despite_wrong_bearer(monkeypatch):
+    # A proxy-injected (wrong) Authorization header must not mask a correct
+    # X-OpenEye-GEV-Token header.
+    c = _client(monkeypatch, rows_all=[_row()])
+    resp = c.get(CATALOG, headers={
+        "Authorization": "Bearer wrong-token",
+        integ.GODS_EYE_VIEW_TOKEN_HEADER: GOOD_TOKEN,
+    })
+    assert resp.status_code == 200
+
+
 # --- catalog.json ----------------------------------------------------------
 
 def test_catalog_happy_path_returns_located_cameras_with_signed_urls(monkeypatch):
