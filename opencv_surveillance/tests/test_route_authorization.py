@@ -85,13 +85,14 @@ PUBLIC_ROUTES = {
     # image URL with no field for a header, so the credential must ride in the
     # URL; the sweep below cannot see that enforcement. _guard_gods_eye_view
     # requires, in order: the opt-in flag (404 when off), a configured
-    # OPENEYE_GODS_EYE_VIEW_TOKEN (503 when enabled without one — fail closed),
-    # a matching token on the request compared with hmac.compare_digest (403),
-    # then a loopback/private-LAN peer check and a Host-header allowlist as
-    # defense in depth. The snapshot route additionally serves only cameras
-    # published to the catalog (active + located). The token is safe in the URL
-    # because God's Eye View fetches it server-side, not from a browser. See
-    # backend/api/routes/integrations.py.
+    # OPENEYE_GODS_EYE_VIEW_TOKEN of sufficient length (503 when enabled without
+    # one, or too short — fail closed), a matching credential compared with
+    # hmac.compare_digest on bytes (403), then a loopback/private-LAN peer check
+    # and a Host-header allowlist as defense in depth. catalog.json takes the
+    # master token from a header only (never the URL); the snapshot route takes a
+    # per-camera HMAC signature carried as ?sig= (or the token header) and serves
+    # only cameras published to the catalog (active + located). The master token
+    # is never placed in a URL. See backend/api/routes/integrations.py.
     ("GET", "/api/integrations/gods-eye-view/catalog.json"),
     ("GET", "/api/integrations/gods-eye-view/cameras/{camera_id:path}/snapshot.jpg"),
 

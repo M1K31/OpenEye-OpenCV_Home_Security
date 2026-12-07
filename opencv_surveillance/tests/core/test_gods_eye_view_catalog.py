@@ -92,12 +92,14 @@ def test_snapshot_url_strips_trailing_slash_and_encodes_id():
 
 
 def test_snapshot_signature_is_hmac_of_camera_id():
-    # Deterministic, hex-encoded, and bound to both the id and the secret:
-    # a leaked signature authorizes only this one camera.
+    # Deterministic, hex-encoded, bound to both the id and the secret, and
+    # domain-separated with a fixed label: a leaked signature authorizes only
+    # this one camera and cannot collide with a bare-value HMAC elsewhere.
     import hashlib
     import hmac as _hmac
 
-    expected = _hmac.new(b"s3cret", b"front_door", hashlib.sha256).hexdigest()
+    expected = _hmac.new(
+        b"s3cret", b"gev-snapshot:front_door", hashlib.sha256).hexdigest()
     assert snapshot_signature("front_door", "s3cret") == expected
     assert snapshot_signature("front_door", "s3cret") != snapshot_signature(
         "back_door", "s3cret")
@@ -153,6 +155,9 @@ def test_build_catalog_empty_when_nothing_located():
 # --- Integration-route guard helpers ---------------------------------------
 
 from backend.api.routes import integrations as integ
+
+
+_LONG_TOKEN = "x" * integ.GODS_EYE_VIEW_MIN_TOKEN_LEN
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -330,3 +335,36 @@ def test_snapshot_signature_rejects_non_ascii_without_raising(monkeypatch):
     monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, "secret")
     assert integ._snapshot_signature_matches(
         _request_from(query={"sig": "é-not-ascii"}), "front_door") is False
+
+
+# --- Guard: minimum token length (fail closed) -----------------------------
+
+def _enable(monkeypatch, token):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ENABLED_ENV, "true")
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, token)
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_BASE_URL_ENV, "http://localhost:8000")
+    monkeypatch.delenv(integ.GODS_EYE_VIEW_ALLOWED_HOSTS_ENV, raising=False)
+
+
+def test_guard_rejects_short_token_with_503(monkeypatch):
+    _enable(monkeypatch, "too-short")
+    with pytest.raises(integ.HTTPException) as ei:
+        integ._guard_gods_eye_view(_request_from("127.0.0.1", "localhost:8000"))
+    assert ei.value.status_code == 503
+
+
+def test_guard_passes_with_long_token_and_valid_credential(monkeypatch):
+    # A long enough token, presented in a header from a local peer with an
+    # allowed Host, clears every gate (no exception raised).
+    _enable(monkeypatch, _LONG_TOKEN)
+    integ._guard_gods_eye_view(
+        _request_from("127.0.0.1", "localhost:8000",
+                      headers={"authorization": f"Bearer {_LONG_TOKEN}"}))
+
+
+def test_guard_404_when_disabled(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ENABLED_ENV, "false")
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_TOKEN_ENV, _LONG_TOKEN)
+    with pytest.raises(integ.HTTPException) as ei:
+        integ._guard_gods_eye_view(_request_from("127.0.0.1", "localhost:8000"))
+    assert ei.value.status_code == 404

@@ -45,6 +45,11 @@ DEFAULT_FOV_DEG = 70.0
 # the two must agree.
 SNAPSHOT_PATH_TEMPLATE = "/api/integrations/gods-eye-view/cameras/{camera_id}/snapshot.jpg"
 
+# Domain-separation label mixed into the snapshot-signature HMAC message so the
+# shared secret is safe to reuse for other HMAC purposes later: a signature
+# minted here can never collide with one computed over a bare value elsewhere.
+_SNAPSHOT_SIG_LABEL = b"gev-snapshot:"
+
 
 def _finite_number(value: Any) -> bool:
     """True only for a real, finite number — not a bool, None, or NaN/inf."""
@@ -61,10 +66,15 @@ def snapshot_signature(camera_id: Any, secret: str) -> str:
     query strings. The snapshot endpoint recomputes it from the path's camera id
     and compares in constant time. A leaked signature authorizes only this one
     camera's snapshot and cannot be used to forge another camera's URL.
+
+    The HMAC message is domain-separated with a fixed label so the secret can be
+    reused for other HMAC purposes without a cross-protocol collision. Rotate by
+    changing the secret (OPENEYE_GODS_EYE_VIEW_TOKEN) and regenerating the
+    catalog — this invalidates every previously issued signature.
     """
     return hmac.new(
         secret.encode("utf-8"),
-        str(camera_id).encode("utf-8"),
+        _SNAPSHOT_SIG_LABEL + str(camera_id).encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
 

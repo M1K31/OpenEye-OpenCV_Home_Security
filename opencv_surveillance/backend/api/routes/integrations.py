@@ -19,6 +19,11 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from backend.core.auth import get_current_active_user, require_admin
+from backend.core.gods_eye_view import build_gods_eye_view_catalog, snapshot_signature
+from backend.core.live_frame import get_live_frame
+from backend.core.camera_manager import manager as camera_manager
+from backend.database.session import get_db
+from backend.database import models
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -252,8 +257,11 @@ async def sync_integrations(
 #      browser, or the access logs that record query strings. God's Eye View
 #      fetches that URL SERVER-SIDE (its Node frame proxy) and has no per-source
 #      header field, so the URL is the only channel for the snapshot fetch; a
-#      signature leaked there exposes only that one camera's snapshot. Rotate by
-#      changing the env var and regenerating the catalog.
+#      signature leaked there exposes only that one camera's snapshot. The token
+#      must be at least GODS_EYE_VIEW_MIN_TOKEN_LEN characters (fail closed
+#      otherwise), since the network checks are the only brake on guessing.
+#      Rotate by changing the env var and regenerating the catalog, which
+#      invalidates every previously issued signature.
 #
 #   2. Peer address — the immediate TCP peer (request.client.host) must be
 #      loopback or a private/link-local address. Forwarded headers
@@ -268,18 +276,19 @@ async def sync_integrations(
 # uvicorn --host 127.0.0.1): OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL is not an
 # access control — a LAN client can reach OpenEye's LAN address while sending
 # "Host: localhost", which passes both network checks (the token still stops it).
-
-from backend.core.gods_eye_view import build_gods_eye_view_catalog, snapshot_signature
-from backend.core.live_frame import get_live_frame
-from backend.core.camera_manager import manager as camera_manager
-from backend.database.session import get_db
-from backend.database import models
+#
+# (The imports this section needs live at the top of the file.)
 
 GODS_EYE_VIEW_ENABLED_ENV = "OPENEYE_GODS_EYE_VIEW_ENABLED"
 GODS_EYE_VIEW_BASE_URL_ENV = "OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL"
 GODS_EYE_VIEW_ALLOWED_HOSTS_ENV = "OPENEYE_GODS_EYE_VIEW_ALLOWED_HOSTS"
 GODS_EYE_VIEW_TOKEN_ENV = "OPENEYE_GODS_EYE_VIEW_TOKEN"
 GODS_EYE_VIEW_TOKEN_HEADER = "x-openeye-gev-token"
+# A shared secret shorter than this is refused (fail closed). The token gates
+# every published camera, the snapshot signatures are derived from it, and the
+# only brake on online guessing is the network checks — so a weak, user-chosen
+# secret is the realistic risk. 32 chars ≈ 128+ bits for a random token.
+GODS_EYE_VIEW_MIN_TOKEN_LEN = 32
 _DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
 # Loopback names always accepted — same-host is the baseline supported setup.
 _ALWAYS_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -428,7 +437,8 @@ def _guard_gods_eye_view(request: Request, camera_id: Optional[str] = None) -> N
         # like it does not exist rather than advertise a disabled feature.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    if not _gods_eye_view_token():
+    token = _gods_eye_view_token()
+    if not token:
         # Enabled but no secret configured: fail closed rather than fall back to
         # network-location trust as the only gate.
         raise HTTPException(
@@ -437,6 +447,16 @@ def _guard_gods_eye_view(request: Request, camera_id: Optional[str] = None) -> N
                 "The God's Eye View bridge is enabled but "
                 f"{GODS_EYE_VIEW_TOKEN_ENV} is not set. Set a shared secret to "
                 "use it."
+            ),
+        )
+    if len(token) < GODS_EYE_VIEW_MIN_TOKEN_LEN:
+        # Also fail closed on a too-short secret: a weak token is guessable and
+        # would undermine both the token check and the derived signatures.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"{GODS_EYE_VIEW_TOKEN_ENV} is too short; use at least "
+                f"{GODS_EYE_VIEW_MIN_TOKEN_LEN} characters."
             ),
         )
     authorized = _token_matches(request)
