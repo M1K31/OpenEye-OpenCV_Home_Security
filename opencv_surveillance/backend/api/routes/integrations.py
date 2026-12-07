@@ -23,7 +23,7 @@ from backend.core.gods_eye_view import build_gods_eye_view_catalog, snapshot_sig
 from backend.core.live_frame import get_live_frame
 from backend.core.camera_manager import manager as camera_manager
 from backend.database.session import get_db
-from backend.database import models
+from backend.database import crud
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -510,11 +510,7 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     are omitted.
     """
     _guard_gods_eye_view(request)
-    cameras = (
-        db.query(models.Camera)
-        .filter(models.Camera.is_active.is_(True))
-        .all()
-    )
+    cameras = crud.get_active_cameras(db)
     catalog = build_gods_eye_view_catalog(
         cameras, _gods_eye_view_base_url(), _gods_eye_view_token()
     )
@@ -536,11 +532,7 @@ def gods_eye_view_snapshot(
     returns an already-published frame, or 503 when none is fresh.
     """
     _guard_gods_eye_view(request, camera_id=camera_id)
-    camera_row = (
-        db.query(models.Camera)
-        .filter(models.Camera.camera_id == camera_id)
-        .first()
-    )
+    camera_row = crud.get_camera_by_id(db, camera_id)
     if not _camera_is_published(camera_row):
         # 404 whether the camera is unknown or simply not published, so the
         # endpoint never reveals which cameras exist but are unlocated.

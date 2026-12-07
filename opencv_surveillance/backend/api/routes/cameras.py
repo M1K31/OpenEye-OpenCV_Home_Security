@@ -191,6 +191,18 @@ def patch_camera(
     # Get only fields that were provided
     update_data = camera_update.model_dump(exclude_unset=True)
 
+    # Latitude and longitude must stay paired. Check the RESULTING state (the
+    # update merged onto the existing row), so setting just one is rejected
+    # while clearing both (explicit nulls) or leaving them untouched is allowed.
+    if "latitude" in update_data or "longitude" in update_data:
+        new_latitude = update_data.get("latitude", db_camera.latitude)
+        new_longitude = update_data.get("longitude", db_camera.longitude)
+        if (new_latitude is None) != (new_longitude is None):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="latitude and longitude must be set together (both or neither).",
+            )
+
     # Validate camera source if being updated
     if "source" in update_data:
         from backend.core.camera_security import redact_url_credentials
@@ -284,6 +296,18 @@ def update_camera(
 
     # Get only fields that were provided
     update_data = camera_update.model_dump(exclude_unset=True)
+
+    # Latitude and longitude must stay paired. Check the RESULTING state (the
+    # update merged onto the existing row), so setting just one is rejected
+    # while clearing both (explicit nulls) or leaving them untouched is allowed.
+    if "latitude" in update_data or "longitude" in update_data:
+        new_latitude = update_data.get("latitude", db_camera.latitude)
+        new_longitude = update_data.get("longitude", db_camera.longitude)
+        if (new_latitude is None) != (new_longitude is None):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="latitude and longitude must be set together (both or neither).",
+            )
 
     # Validate camera source if being updated
     if "source" in update_data:

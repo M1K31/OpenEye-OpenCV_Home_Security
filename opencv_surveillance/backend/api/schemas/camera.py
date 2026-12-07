@@ -4,7 +4,7 @@
 Pydantic schemas for Camera API endpoints
 """
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, model_validator
 from typing import Optional
 from datetime import datetime
 from backend.core.camera_security import redact_url_credentials
@@ -108,7 +108,19 @@ class CameraBase(BaseModel):
 class CameraCreate(CameraBase):
     """Schema for creating a new camera"""
 
-    pass
+    @model_validator(mode="after")
+    def _require_latitude_longitude_together(self):
+        # A camera needs both coordinates to be placed on the God's Eye View
+        # map; one without the other is silently dropped from the catalog, so
+        # reject it at creation instead of accepting a half-located camera.
+        # (The validator lives here, not on CameraBase, so CameraResponse can
+        # still serialize any legacy row that predates this rule.)
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError(
+                "latitude and longitude must be provided together (both or "
+                "neither)."
+            )
+        return self
 
 
 class CameraUpdate(BaseModel):
