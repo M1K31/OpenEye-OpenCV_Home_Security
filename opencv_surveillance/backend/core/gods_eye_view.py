@@ -137,7 +137,11 @@ def camera_to_catalog_entry(
 
     heading = getattr(camera, "heading_deg", None)
     if _finite_number(heading):
-        entry["headingDeg"] = float(heading)
+        # Normalize to [0, 360). God's Eye View draws the viewshed cone straight
+        # from this bearing, so a value like 450 or -90 would point the cone the
+        # wrong way rather than being wrapped. Modulo handles negatives in Python
+        # (-90 % 360 == 270).
+        entry["headingDeg"] = float(heading) % 360.0
         entry["headingConfidence"] = "high"
 
     return entry

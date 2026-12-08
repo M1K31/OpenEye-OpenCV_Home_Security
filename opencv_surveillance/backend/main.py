@@ -534,6 +534,10 @@ async def startup_event():
                     continue
                 logger.info(f"Adding {column_name} column to cameras table...")
                 with engine.connect() as conn:
+                    # The f-string interpolates only column_name, which comes from
+                    # the hardcoded tuple above — never from user input. This is a
+                    # fixed DDL statement, not an injection surface. (SQLite also
+                    # cannot parameterize an identifier in a DDL statement.)
                     conn.execute(text(
                         f"ALTER TABLE cameras ADD COLUMN {column_name} FLOAT"
                     ))

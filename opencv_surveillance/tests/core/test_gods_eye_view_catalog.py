@@ -72,6 +72,13 @@ def test_missing_heading_leaves_heading_keys_out():
     assert "headingConfidence" not in entry
 
 
+def test_heading_is_normalized_into_0_360():
+    # An out-of-range bearing must be wrapped, not passed through — God's Eye
+    # View draws the viewshed cone straight from headingDeg.
+    assert camera_to_catalog_entry(_camera(heading_deg=450.0), BASE_URL)["headingDeg"] == 90.0
+    assert camera_to_catalog_entry(_camera(heading_deg=-90.0), BASE_URL)["headingDeg"] == 270.0
+
+
 def test_missing_fov_falls_back_to_default():
     entry = camera_to_catalog_entry(_camera(fov_deg=None), BASE_URL)
     assert entry is not None

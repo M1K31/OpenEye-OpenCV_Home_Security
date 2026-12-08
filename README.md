@@ -675,6 +675,35 @@ OpenEye supports owner-defined presence automation rules (`opencv_surveillance/b
 3. **Identity-Driven Infrastructure (`infrastructure.control`)**: Triggers low-risk `observe` convenience actions (lights, media) for known identities while holding any physical access change to containment safety rules.
 4. **Freeze Preemption**: All automations halt immediately under an active mesh Freeze except operator-initiated release.
 
+## 🌍 God's Eye View Bridge (opt-in)
+
+OpenEye can export the cameras you have given a map location to a catalog file for
+[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) (MIT), a 3D globe that
+renders your cameras in place. The bridge is **off by default** and, when on, serves only
+local/LAN clients that present a shared secret. Nothing is exposed to the internet.
+
+Enable it in your `.env` (see `.env.example` for the full set and the security notes):
+
+```bash
+OPENEYE_GODS_EYE_VIEW_ENABLED=true
+OPENEYE_GODS_EYE_VIEW_TOKEN=$(openssl rand -hex 32)   # 32+ chars, kept out of URLs
+OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL=http://localhost:8000
+```
+
+God's Eye View's `CCTV_SOURCES_FILE` is a **local JSON file path**, not a URL, so fetch the
+catalog once and save it to that file. The token goes in a header (never the query string):
+
+```bash
+curl -fsS -H "X-OpenEye-GEV-Token: $OPENEYE_GODS_EYE_VIEW_TOKEN" \
+  http://localhost:8000/api/integrations/gods-eye-view/catalog.json \
+  -o cctv_sources.openeye.json
+```
+
+Each entry's snapshot URL carries a per-camera HMAC signature (`?sig=`), not the token, so
+the secret never reaches the catalog file or access logs. Rotate by changing the token and
+re-fetching the catalog. For same-host-only access, bind the OpenEye listener itself to
+loopback (`--host 127.0.0.1`).
+
 ## 📦 Deployment Notes
 
 ### Raspberry Pi Deployment

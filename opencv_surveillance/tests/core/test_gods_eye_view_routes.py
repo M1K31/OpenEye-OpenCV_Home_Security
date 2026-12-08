@@ -208,6 +208,22 @@ def test_snapshot_token_header_also_authenticates(monkeypatch):
     assert c.get(SNAP, headers=_bearer()).status_code == 200
 
 
+def test_snapshot_signature_round_trips_for_camera_id_with_slash(monkeypatch):
+    # The route captures camera_id with {camera_id:path}, so a slash in the id
+    # survives routing. The signature is computed over the decoded id on both
+    # sides (catalog builder and guard), so a signed URL for "garage/side" must
+    # authenticate against the same path — verifying the two agree on the id.
+    cam = "garage/side"
+    c = _client(monkeypatch, row_first=_row(camera_id=cam))
+    _wire_snapshot(monkeypatch)
+    sig = gev.snapshot_signature(cam, GOOD_TOKEN)
+    url = f"/api/integrations/gods-eye-view/cameras/{cam}/snapshot.jpg"
+    assert c.get(url, params={"sig": sig}).status_code == 200
+    # A signature for the id without the slash must not unlock the slashed id.
+    wrong = gev.snapshot_signature("garage", GOOD_TOKEN)
+    assert c.get(url, params={"sig": wrong}).status_code == 403
+
+
 @pytest.mark.parametrize("row", [
     _row(is_active=False),           # inactive
     _row(latitude=None),             # unlocated
