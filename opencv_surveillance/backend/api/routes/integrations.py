@@ -603,4 +603,11 @@ def gods_eye_view_snapshot(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Failed to encode a frame for camera '{camera_id}'.",
         )
-    return Response(content=buffer.tobytes(), media_type="image/jpeg")
+    # A live camera frame is sensitive and must not linger in a shared cache: a
+    # reverse proxy or browser could otherwise serve one client's snapshot to the
+    # next request for the same signed URL. no-store keeps every frame fresh.
+    return Response(
+        content=buffer.tobytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )

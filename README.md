@@ -692,7 +692,9 @@ OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL=http://localhost:8000
 ```
 
 God's Eye View's `CCTV_SOURCES_FILE` is a **local JSON file path**, not a URL, so fetch the
-catalog once and save it to that file. The token goes in a header (never the query string):
+catalog once and save it to that file. Each entry's snapshot URL is a working credential (the
+`?sig=`), so treat the file as a secret: `chmod 600` it and keep it out of version control.
+The token goes in a header (never the query string):
 
 ```bash
 curl -fsS -H "X-OpenEye-GEV-Token: $OPENEYE_GODS_EYE_VIEW_TOKEN" \

@@ -192,6 +192,8 @@ def test_snapshot_valid_signature_returns_jpeg(monkeypatch):
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/jpeg"
     assert resp.content == b"jpegbytes"
+    # A live frame must not be cached by an intermediary or browser.
+    assert resp.headers.get("cache-control") == "no-store"
 
 
 def test_snapshot_signature_for_other_camera_is_rejected(monkeypatch):
