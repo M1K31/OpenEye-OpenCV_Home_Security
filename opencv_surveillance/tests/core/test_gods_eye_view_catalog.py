@@ -207,6 +207,43 @@ def test_client_is_local(host, expected):
     assert integ._client_is_local(_request_from(host)) is expected
 
 
+def test_cidr_allowlist_replaces_broad_private_check(monkeypatch):
+    # With an allowlist set, a private peer OUTSIDE the ranges is rejected even
+    # though the default check would have accepted it.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, "192.168.1.0/24")
+    assert integ._client_is_local(_request_from("192.168.1.50")) is True
+    assert integ._client_is_local(_request_from("192.168.2.50")) is False
+    assert integ._client_is_local(_request_from("127.0.0.1")) is False
+    assert integ._client_is_local(_request_from("8.8.8.8")) is False
+
+
+def test_cidr_allowlist_matches_ipv4_mapped_peer(monkeypatch):
+    # An IPv4-mapped IPv6 peer is unwrapped before the CIDR test.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, "192.168.1.0/24")
+    assert integ._client_is_local(_request_from("::ffff:192.168.1.5")) is True
+
+
+def test_cidr_allowlist_single_host_and_multiple_ranges(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, "127.0.0.1/32, 10.0.0.0/8")
+    assert integ._client_is_local(_request_from("127.0.0.1")) is True
+    assert integ._client_is_local(_request_from("10.9.9.9")) is True
+    assert integ._client_is_local(_request_from("127.0.0.2")) is False
+
+
+def test_cidr_allowlist_ignores_invalid_entries(monkeypatch):
+    # A typo'd range is skipped (not treated as "allow all"); the valid one still
+    # applies.
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, "not-a-cidr, 192.168.1.0/24")
+    assert integ._client_is_local(_request_from("192.168.1.5")) is True
+    assert integ._client_is_local(_request_from("10.0.0.1")) is False
+
+
+def test_blank_cidr_env_keeps_default_private_check(monkeypatch):
+    monkeypatch.setenv(integ.GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, "   ,  ")
+    assert integ._client_is_local(_request_from("192.168.1.50")) is True
+    assert integ._client_is_local(_request_from("8.8.8.8")) is False
+
+
 def test_request_host_strips_port_and_brackets():
     assert integ._request_host(_request_from("127.0.0.1", "openeye.local:8000")) == "openeye.local"
     assert integ._request_host(_request_from("127.0.0.1", "[::1]:8000")) == "::1"

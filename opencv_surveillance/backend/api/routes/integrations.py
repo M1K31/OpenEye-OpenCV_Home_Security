@@ -267,7 +267,10 @@ async def sync_integrations(
 #      loopback or a private/link-local address. Forwarded headers
 #      (X-Forwarded-For) are deliberately NOT trusted. The bridge should not run
 #      behind a public-facing reverse proxy — the proxy would be the peer and
-#      every internet client would look local.
+#      every internet client would look local. Set
+#      OPENEYE_GODS_EYE_VIEW_ALLOWED_CIDRS to replace the broad private-range
+#      test with a strict allowlist of networks (e.g. a single host or subnet),
+#      for installs reachable on a wide private range such as a Docker bridge.
 #
 #   3. Host header — must match an allowlist derived from the configured public
 #      base URL (plus loopback names), which defeats DNS rebinding.
@@ -280,6 +283,7 @@ async def sync_integrations(
 GODS_EYE_VIEW_ENABLED_ENV = "OPENEYE_GODS_EYE_VIEW_ENABLED"
 GODS_EYE_VIEW_BASE_URL_ENV = "OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL"
 GODS_EYE_VIEW_ALLOWED_HOSTS_ENV = "OPENEYE_GODS_EYE_VIEW_ALLOWED_HOSTS"
+GODS_EYE_VIEW_ALLOWED_CIDRS_ENV = "OPENEYE_GODS_EYE_VIEW_ALLOWED_CIDRS"
 GODS_EYE_VIEW_TOKEN_ENV = "OPENEYE_GODS_EYE_VIEW_TOKEN"
 GODS_EYE_VIEW_TOKEN_HEADER = "x-openeye-gev-token"
 # A shared secret shorter than this is refused (fail closed). The token gates
@@ -387,19 +391,65 @@ def _request_host(request: Request):
     return urlsplit("//" + host_header).hostname
 
 
-def _client_is_local(request: Request) -> bool:
-    """True when the request comes from loopback or a private/link-local address."""
+def _peer_ip(request: Request):
+    """The immediate TCP peer's IP address, or None when it cannot be parsed.
+
+    IPv4-mapped IPv6 (e.g. ::ffff:192.168.1.5) is unwrapped so the checks see the
+    real address rather than treating the mapped form as global.
+    """
     client = request.client
     if client is None or not client.host:
-        return False
+        return None
     try:
         ip = ipaddress.ip_address(client.host)
     except ValueError:
-        return False
-    # Unwrap IPv4-mapped IPv6 (e.g. ::ffff:192.168.1.5) so the LAN check sees
-    # the real address rather than treating the mapped form as global.
+        return None
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
+    return ip
+
+
+def _allowed_cidrs() -> list:
+    """Networks the peer may fall inside, parsed from the allowlist env var.
+
+    Empty when the var is unset or blank. Unparseable entries are logged and
+    skipped rather than failing the whole check (a typo in one range should not
+    silently widen access to every private address).
+    """
+    nets = []
+    for part in os.getenv(GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            logger.warning(
+                "Ignoring invalid CIDR in %s: %r",
+                GODS_EYE_VIEW_ALLOWED_CIDRS_ENV, part)
+    return nets
+
+
+def _client_is_local(request: Request) -> bool:
+    """True when the request's peer is allowed by the network check.
+
+    By default this means a loopback, private, or link-local address — the
+    bridge is meant for same-host or same-LAN use. When
+    OPENEYE_GODS_EYE_VIEW_ALLOWED_CIDRS is set it REPLACES that broad test with a
+    strict allowlist: only peers inside one of the configured networks pass. That
+    lets an operator whose OpenEye is reachable on a wide private range (a Docker
+    bridge network, a flat office LAN) narrow the trusted set to, say, a single
+    host or subnet.
+    """
+    ip = _peer_ip(request)
+    if ip is None:
+        return False
+    cidrs = _allowed_cidrs()
+    if cidrs:
+        # Compare within the same address family only; `ip in net` across
+        # families is meaningless (and an explicit guard is clearer than relying
+        # on ipaddress returning False for a version mismatch).
+        return any(ip.version == net.version and ip in net for net in cidrs)
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
