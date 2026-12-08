@@ -556,8 +556,10 @@ def gods_eye_view_catalog(request: Request, db: Session = Depends(get_db)):
     a path to a local JSON file, not a URL, so save this response to that file
     (for example, curl it there with the token header) rather than pointing the
     variable at this endpoint. Each entry's snapshot URL embeds a per-camera HMAC
-    signature (?sig=), not the token itself. Cameras without a latitude/longitude
-    are omitted.
+    signature (?sig=), not the token itself — but those signatures are live
+    credentials for each camera's frames, so the saved file should be chmod 600
+    and kept out of version control. Cameras without a latitude/longitude are
+    omitted.
     """
     _guard_gods_eye_view(request)
     cameras = crud.get_active_cameras(db)
