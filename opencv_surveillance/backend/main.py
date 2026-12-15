@@ -521,6 +521,29 @@ async def startup_event():
                     conn.commit()
                 logger.info(f"✅ Added {column_name} column")
 
+            # Map location (v3.12). Added at startup as well as in alembic for
+            # the same reason as the capture columns above: create_all() builds
+            # missing TABLES but never adds a column to one that already exists,
+            # and an install whose alembic history is behind is stamped at head
+            # without this migration ever running. Without this backstop the
+            # camera query fails on the unknown columns even when the God's Eye
+            # View bridge is disabled. All four are nullable with no default.
+            location_columns = ("latitude", "longitude", "heading_deg", "fov_deg")
+            for column_name in location_columns:
+                if column_name in columns:
+                    continue
+                logger.info(f"Adding {column_name} column to cameras table...")
+                with engine.connect() as conn:
+                    # The f-string interpolates only column_name, which comes from
+                    # the hardcoded tuple above — never from user input. This is a
+                    # fixed DDL statement, not an injection surface. (SQLite also
+                    # cannot parameterize an identifier in a DDL statement.)
+                    conn.execute(text(
+                        f"ALTER TABLE cameras ADD COLUMN {column_name} FLOAT"
+                    ))
+                    conn.commit()
+                logger.info(f"✅ Added {column_name} column")
+
         # Cluster promotion (v3.12). Records when a cluster stopped being a
         # group of similar faces and became a profile the recogniser can name.
         #

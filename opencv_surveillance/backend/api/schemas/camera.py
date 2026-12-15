@@ -4,7 +4,7 @@
 Pydantic schemas for Camera API endpoints
 """
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, model_validator
 from typing import Optional
 from datetime import datetime
 from backend.core.camera_security import redact_url_credentials
@@ -94,11 +94,33 @@ class CameraBase(BaseModel):
         "none", pattern="^(none|low|medium|high)$")
     noise_reduction_strength: Optional[int] = Field(0, ge=0, le=100)
 
+    # Map location (optional; used by the God's Eye View catalog export)
+    latitude: Optional[float] = Field(
+        None, ge=-90.0, le=90.0, description="WGS84 latitude in decimal degrees")
+    longitude: Optional[float] = Field(
+        None, ge=-180.0, le=180.0, description="WGS84 longitude in decimal degrees")
+    heading_deg: Optional[float] = Field(
+        None, ge=0.0, le=360.0, description="Compass bearing the camera faces, degrees")
+    fov_deg: Optional[float] = Field(
+        None, ge=1.0, le=180.0, description="Horizontal field of view, degrees")
+
 
 class CameraCreate(CameraBase):
     """Schema for creating a new camera"""
 
-    pass
+    @model_validator(mode="after")
+    def _require_latitude_longitude_together(self):
+        # A camera needs both coordinates to be placed on the God's Eye View
+        # map; one without the other is silently dropped from the catalog, so
+        # reject it at creation instead of accepting a half-located camera.
+        # (The validator lives here, not on CameraBase, so CameraResponse can
+        # still serialize any legacy row that predates this rule.)
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError(
+                "latitude and longitude must be provided together (both or "
+                "neither)."
+            )
+        return self
 
 
 class CameraUpdate(BaseModel):
@@ -151,6 +173,12 @@ class CameraUpdate(BaseModel):
     saturation: Optional[float] = Field(None, ge=0.0, le=2.0)
     sharpness: Optional[str] = Field(None, pattern="^(none|low|medium|high)$")
     noise_reduction_strength: Optional[int] = Field(None, ge=0, le=100)
+
+    # Map location (optional; used by the God's Eye View catalog export)
+    latitude: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    heading_deg: Optional[float] = Field(None, ge=0.0, le=360.0)
+    fov_deg: Optional[float] = Field(None, ge=1.0, le=180.0)
 
     # Overlay settings (timestamp and custom text)
     overlay_enabled: Optional[bool] = None

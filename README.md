@@ -675,6 +675,53 @@ OpenEye supports owner-defined presence automation rules (`opencv_surveillance/b
 3. **Identity-Driven Infrastructure (`infrastructure.control`)**: Triggers low-risk `observe` convenience actions (lights, media) for known identities while holding any physical access change to containment safety rules.
 4. **Freeze Preemption**: All automations halt immediately under an active mesh Freeze except operator-initiated release.
 
+## 🌍 God's Eye View Bridge (opt-in)
+
+OpenEye can export the cameras you have given a map location to a catalog file for
+[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) (MIT), a 3D globe that
+renders your cameras in place. The bridge is **off by default** and, when on, serves only
+local/LAN clients that present a shared secret — it does not open any port to the internet
+by itself.
+
+Enable it in your `.env` (see `.env.example` for the full set and the security notes):
+
+```bash
+OPENEYE_GODS_EYE_VIEW_ENABLED=true
+OPENEYE_GODS_EYE_VIEW_TOKEN=$(openssl rand -hex 32)   # 32+ chars, kept out of URLs
+OPENEYE_GODS_EYE_VIEW_PUBLIC_BASE_URL=http://localhost:8000
+```
+
+God's Eye View's `CCTV_SOURCES_FILE` is a **local JSON file path**, not a URL, so fetch the
+catalog once and save it to that file. Each entry's snapshot URL is a working credential (the
+`?sig=`), so treat the file as a secret: `chmod 600` it and keep it out of version control.
+The token goes in a header (never the query string):
+
+```bash
+curl -fsS -H "X-OpenEye-GEV-Token: $OPENEYE_GODS_EYE_VIEW_TOKEN" \
+  http://localhost:8000/api/integrations/gods-eye-view/catalog.json \
+  -o cctv_sources.openeye.json
+```
+
+Each entry's snapshot URL carries a per-camera HMAC signature (`?sig=`), not the token, so
+the secret never reaches the catalog file or access logs. Rotate by changing the token and
+re-fetching the catalog. For same-host-only access, bind the OpenEye listener itself to
+loopback (`--host 127.0.0.1`); to narrow the trusted set on a wider LAN, set
+`OPENEYE_GODS_EYE_VIEW_ALLOWED_CIDRS` to specific networks.
+
+**Security caveats, by design:**
+
+- **The bridge enforces a LAN boundary, not a firewall.** The peer check trusts private
+  addresses, so if you publish the port (`docker -p`), run behind a reverse proxy, or bind
+  to `0.0.0.0` on a routable network, remote clients can look "local" and only the token
+  protects you. Keep the listener on loopback, or restrict peers with the CIDR allowlist, if
+  you don't want LAN-wide reach.
+- **Traffic is plain HTTP unless you terminate TLS.** The token and each snapshot `?sig=`
+  travel in the clear over HTTP, so anyone who can sniff the LAN can capture them. Because
+  signatures do not expire, a captured `sig` lets that observer read **that one camera's**
+  snapshot until you rotate the token and regenerate the catalog. Put the bridge behind TLS
+  (a reverse proxy on the same host) if your LAN is not trusted, and rotate the token
+  periodically.
+
 ## 📦 Deployment Notes
 
 ### Raspberry Pi Deployment
