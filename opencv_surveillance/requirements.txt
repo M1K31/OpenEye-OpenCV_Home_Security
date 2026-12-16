@@ -2,8 +2,11 @@
 # `>=`, so a fresh install could pull a new major with breaking changes, and the
 # software a user ran depended on the day their build happened. Each ceiling
 # admits the version currently running in the shipped bundle and stops at the
-# next major. Builds install from requirements.lock; this file describes intent,
-# not the exact set.
+# next major. This file describes intent, not the exact set: the Docker image
+# installs from requirements.linux-py312.lock (Linux/cp312) and the macOS .app
+# from requirements.lock. Both locks must satisfy the floors below; a floor
+# raised here for a CVE is not in effect until each lock is regenerated to
+# match, so do not read a pin out of a lock as the current security floor.
 #
 # Build tools (pin setuptools < 82 — face_recognition_models uses pkg_resources)
 # Floor raised to 78.1.1 for CVE-2025-47273 (setuptools path traversal); still
