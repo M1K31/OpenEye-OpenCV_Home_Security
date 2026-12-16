@@ -4,6 +4,7 @@ import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Route, Routes, Navigate } from 'react-router-dom';
 import axios from 'axios';
 import { ThemeProvider } from './context/ThemeContext';
+import { ConfirmProvider } from './context/ConfirmContext';
 import authService from './services/authService';
 import ErrorBoundary from './components/ErrorBoundary';
 import { PageErrorBoundaryWithRouter } from './components/PageErrorBoundary';
@@ -126,21 +127,23 @@ function App() {
   if (!setupComplete) {
     return (
       <ThemeProvider>
-        <Router>
-          <Routes>
-            <Route 
-              path="/setup" 
-              element={
-                <FirstRunSetup 
-                  onComplete={() => {
-                    setSetupComplete(true);
-                  }} 
-                />
-              } 
-            />
-            <Route path="*" element={<Navigate to="/setup" />} />
-          </Routes>
-        </Router>
+        <ConfirmProvider>
+          <Router>
+            <Routes>
+              <Route
+                path="/setup"
+                element={
+                  <FirstRunSetup
+                    onComplete={() => {
+                      setSetupComplete(true);
+                    }}
+                  />
+                }
+              />
+              <Route path="*" element={<Navigate to="/setup" />} />
+            </Routes>
+          </Router>
+        </ConfirmProvider>
       </ThemeProvider>
     );
   }
@@ -148,7 +151,8 @@ function App() {
   return (
     <ErrorBoundary fallbackMessage="Sorry, the application encountered an error. Please try refreshing the page.">
       <ThemeProvider>
-        <Router>
+        <ConfirmProvider>
+          <Router>
           <Routes>
             <Route
               path="/login"
@@ -266,7 +270,8 @@ function App() {
               } />
             </Route>
           </Routes>
-        </Router>
+          </Router>
+        </ConfirmProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );

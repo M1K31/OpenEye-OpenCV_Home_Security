@@ -10,9 +10,11 @@ import { HELP_CONTENT } from '../utils/helpContent';
 import apiClient from '../api/apiClient';
 import { Button, TextField, Switch } from '../components/universal';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const CameraManagementPage = ({ embedded = false }) => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState('list'); // 'list', 'discover', 'manual'
   const [cameras, setCameras] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -96,7 +98,12 @@ const CameraManagementPage = ({ embedded = false }) => {
 
   // Handle camera deletion
   const handleDeleteCamera = async (cameraId) => {
-    if (!window.confirm(`Are you sure you want to delete camera "${cameraId}"?`)) {
+    if (!(await confirm({
+      title: 'Delete camera?',
+      message: `Are you sure you want to delete camera "${cameraId}"? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
 
