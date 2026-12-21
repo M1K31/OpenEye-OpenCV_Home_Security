@@ -12,6 +12,8 @@
 # These were raised in place to the fixed versions (they match the Linux lock):
 #   pillow 13.0.0, PyJWT 2.15.1, aiohttp 3.14.5, certifi 2026.11.20,
 #   urllib3 2.8.1, dnspython 2.9.2, pyasn1 0.6.5, msgpack 1.2.4, oauthlib 4.0.1.
+# aiohttp 3.14.5 requires yarl>=1.25.1, so yarl was raised to 1.25.1 with it
+# (also matching the Linux lock); without it pip refuses to install this file.
 # The bundle has not been rebuilt against them yet, so this is a security floor
 # over the capture, not a fresh re-verified snapshot.
 #
@@ -162,6 +164,6 @@ uvloop==0.22.1
 watchfiles==1.2.0
 websockets==17.0.1
 wheel==0.48.0
-yarl==1.24.5
+yarl==1.25.1
 zeep==4.3.3
 zeroconf==0.150.0
