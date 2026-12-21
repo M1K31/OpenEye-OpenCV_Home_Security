@@ -34,6 +34,7 @@ const Modal = ({
   showCloseButton = true,
   closeOnBackdropClick = true,
   closeOnEscape = true,
+  closeLabel = 'Close modal',
   footer = null
 }) => {
   const modalRef = useRef(null);
@@ -43,15 +44,30 @@ const Modal = ({
   const trapFocus = useCallback((e) => {
     if (!modalRef.current || e.key !== 'Tab') return;
 
+    // Exclude disabled controls: while an async confirm is in flight both
+    // buttons are disabled, and a disabled control cannot hold focus. If they
+    // stayed in the list the first/last endpoints would be unfocusable and Tab
+    // would slip past the trap out to the page behind.
     const focusableElements = modalRef.current.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      'button:not([disabled]), [href], input:not([disabled]), ' +
+      'select:not([disabled]), textarea:not([disabled]), ' +
+      '[tabindex]:not([tabindex="-1"])'
     );
+
+    if (focusableElements.length === 0) {
+      // Nothing inside can take focus (e.g. every button disabled). Keep focus
+      // on the dialog itself rather than letting Tab wander into the page.
+      e.preventDefault();
+      modalRef.current.focus();
+      return;
+    }
+
     const firstElement = focusableElements[0];
     const lastElement = focusableElements[focusableElements.length - 1];
 
     if (e.shiftKey) {
       // Shift + Tab
-      if (document.activeElement === firstElement) {
+      if (document.activeElement === firstElement || document.activeElement === modalRef.current) {
         e.preventDefault();
         lastElement.focus();
       }
@@ -72,39 +88,40 @@ const Modal = ({
     trapFocus(e);
   }, [closeOnEscape, onClose, trapFocus]);
 
-  // Focus management
+  // Focus capture/restore and body scroll lock — bound to open/close only.
+  //
+  // Kept separate from the keyboard listener below so it does NOT rerun when
+  // handleKeyDown changes identity (e.g. when `closeOnEscape` flips while a
+  // confirm is busy). If it reran mid-open it would overwrite previousFocusRef
+  // with a control inside the dialog, and closing could no longer return focus
+  // to the element that opened it.
   useEffect(() => {
-    if (isOpen) {
-      // Save current focus
-      previousFocusRef.current = document.activeElement;
-      
-      // Focus modal
-      setTimeout(() => {
-        modalRef.current?.focus();
-      }, 100); // Delay for animation
-      
-      // Prevent body scroll
-      document.body.style.overflow = 'hidden';
-      
-      // Add keyboard listener
-      document.addEventListener('keydown', handleKeyDown);
-    } else {
-      // Restore focus
-      if (previousFocusRef.current && previousFocusRef.current.focus) {
-        previousFocusRef.current.focus();
-      }
-      
-      // Restore body scroll
-      document.body.style.overflow = '';
-      
-      // Remove keyboard listener
-      document.removeEventListener('keydown', handleKeyDown);
-    }
+    if (!isOpen) return undefined;
+
+    // Remember where focus came from, so it can go back there on close.
+    previousFocusRef.current = document.activeElement;
+
+    const focusTimer = setTimeout(() => {
+      modalRef.current?.focus();
+    }, 100); // Delay for animation
+
+    document.body.style.overflow = 'hidden';
 
     return () => {
+      clearTimeout(focusTimer);
       document.body.style.overflow = '';
-      document.removeEventListener('keydown', handleKeyDown);
+      const returnTo = previousFocusRef.current;
+      if (returnTo && typeof returnTo.focus === 'function') {
+        returnTo.focus();
+      }
     };
+  }, [isOpen]);
+
+  // Keyboard handling (Escape + focus trap) — rebinds when the handler changes.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleKeyDown]);
 
   // Handle backdrop click
@@ -134,6 +151,7 @@ const Modal = ({
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="modal-title"
         aria-describedby="modal-description"
       >
@@ -148,7 +166,7 @@ const Modal = ({
             <button
               className="modal-close"
               onClick={onClose}
-              aria-label="Close modal"
+              aria-label={closeLabel}
               type="button"
             >
               ×
@@ -173,40 +191,71 @@ const Modal = ({
 };
 
 /**
- * Confirmation Modal - Quick confirmation dialog
+ * Confirmation Modal - presentational confirm/cancel dialog.
+ *
+ * This is a controlled, presentational component: it renders the message and
+ * the two buttons, and reports clicks through `onConfirm` / `onClose`. It does
+ * not own the pending/error state — the caller (usually the `ConfirmProvider`)
+ * drives `busy` and `error` so one dialog can both ask and then report progress.
+ *
+ * While `busy` is true the dialog cannot be dismissed (Escape and backdrop are
+ * disabled, both buttons disabled), so an in-flight destructive action can't be
+ * abandoned half-way, and `error` renders in a live region for retry.
+ *
+ * @param {boolean}  busy        an async confirm is in flight
+ * @param {string}   busyText    label shown on the confirm button while busy
+ * @param {string}   error       message to show in the dialog's alert region
  */
-export const ConfirmModal = ({ 
-  isOpen, 
-  onClose, 
-  onConfirm, 
+export const ConfirmModal = ({
+  isOpen,
+  onClose,
+  onConfirm,
   title = 'Confirm Action',
   message,
   confirmText = 'Confirm',
   cancelText = 'Cancel',
-  variant = 'primary' // 'primary', 'danger'
+  variant = 'primary', // 'primary', 'danger'
+  busy = false,
+  busyText = 'Working…',
+  error = null,
 }) => {
-  const handleConfirm = () => {
-    onConfirm();
-    onClose();
-  };
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm">
-      <p style={{ marginBottom: '24px' }}>{message}</p>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      size="sm"
+      showCloseButton={false}
+      closeOnBackdropClick={!busy}
+      closeOnEscape={!busy}
+    >
+      <p style={{ marginBottom: error ? '12px' : '24px' }}>{message}</p>
+      {error && (
+        <p
+          role="alert"
+          className="confirm-error"
+          style={{ marginBottom: '24px', color: 'var(--color-error)', fontWeight: 500 }}
+        >
+          {error}
+        </p>
+      )}
       <div className="modal-footer">
         <button
           className="btn btn-secondary"
           onClick={onClose}
           type="button"
+          disabled={busy}
         >
           {cancelText}
         </button>
         <button
           className={`btn btn-${variant}`}
-          onClick={handleConfirm}
+          onClick={onConfirm}
           type="button"
+          disabled={busy}
+          aria-busy={busy || undefined}
         >
-          {confirmText}
+          {busy ? busyText : confirmText}
         </button>
       </div>
     </Modal>

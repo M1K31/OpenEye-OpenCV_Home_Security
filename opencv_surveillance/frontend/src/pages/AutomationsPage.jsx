@@ -22,8 +22,10 @@ import apiClient from '../api/apiClient';
 import { Button } from '../components/universal';
 import './AutomationsPage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const AutomationsPage = () => {
+  const confirm = useConfirm();
   const [rules, setRules] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -188,7 +190,12 @@ const AutomationsPage = () => {
   };
 
   const handleDeleteRule = async (ruleId) => {
-    if (!confirm('Are you sure you want to delete this rule?')) return;
+    if (!(await confirm({
+      title: 'Delete this rule?',
+      message: 'Are you sure you want to delete this automation rule?',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) return;
 
     try {
       await apiClient.delete(`/automations/${ruleId}`);

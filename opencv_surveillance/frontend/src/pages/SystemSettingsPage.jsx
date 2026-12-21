@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
 import AlertSettingsPage from './AlertSettingsPage';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 import BackupRestorePanel from '../components/BackupRestorePanel';
 
 // Lazy load additional tab content for better performance
@@ -28,6 +29,7 @@ const TabLoadingFallback = () => (
 );
 
 const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
+  const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabFromUrl = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState(
@@ -256,7 +258,12 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
     } catch (error) {
       const detail = describeApiError(error, 'Failed to save secret');
       if (/already configured/i.test(detail) && !overwrite) {
-        if (window.confirm('A different shared secret is already configured. Replace it? This breaks auth with peers still using the old secret.')) {
+        if (await confirm({
+          title: 'Replace shared secret?',
+          message: 'A different shared secret is already configured. Replace it? This breaks auth with peers still using the old secret.',
+          confirmText: 'Replace',
+          variant: 'danger',
+        })) {
           applyEcoSecret(true);
         }
       } else {
@@ -266,7 +273,12 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
   };
 
   const generateEcoSecret = async () => {
-    if (!window.confirm('Generate a NEW shared secret on this (primary) device? Other devices must be updated with the new value.')) return;
+    if (!(await confirm({
+      title: 'Generate a new shared secret?',
+      message: 'Generate a NEW shared secret on this (primary) device? Other devices must be updated with the new value.',
+      confirmText: 'Generate',
+      variant: 'danger',
+    }))) return;
     try {
       const { data } = await apiClient.post('/ecosystem/secret/generate');
       setEcoSecretGenerated(data.secret || '');
