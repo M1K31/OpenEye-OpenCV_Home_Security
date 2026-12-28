@@ -13,7 +13,7 @@ trigger actions based on person-specific rules and conditions.
 
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List
 
 from backend.database.session import SessionLocal
@@ -39,7 +39,7 @@ def evaluate_rule_conditions(
         conditions: Dictionary of conditions to check
         camera_id: Camera that detected the person
         confidence: Face detection confidence (0.0-1.0)
-        detected_at: Timestamp of detection
+        detected_at: Timestamp of detection, in UTC if it has no timezone
     
     Returns:
         True if all conditions are met (or no conditions defined)
@@ -47,9 +47,13 @@ def evaluate_rule_conditions(
     if not conditions:
         # No conditions means always trigger
         return True
-    
-    detected_at = detected_at or datetime.utcnow()
-    
+
+    # People enter hours and weekdays in local time; detections are in UTC.
+    detected_at = detected_at or datetime.now(timezone.utc)
+    if detected_at.tzinfo is None:
+        detected_at = detected_at.replace(tzinfo=timezone.utc)
+    detected_at = detected_at.astimezone()
+
     # Check camera filter
     if 'cameras' in conditions and conditions['cameras']:
         if camera_id not in conditions['cameras']:

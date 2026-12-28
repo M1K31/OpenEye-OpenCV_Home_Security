@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Timeline, notification, two-factor, hardware, backup and recent-event views no longer blank out while they refresh.
 - `/settings`, `/recordings`, `/reset-password` and mistyped addresses opened an empty page. Known ones redirect and the rest show Page Not Found. "View Recordings" on an event works again.
 - The header said "All Systems Nominal" whatever the state. It now reports the server's health check.
+- Automation rules could not be listed, saved, edited or switched on and off: every answer was a server error. Rules saved before this fix appear again, possibly as duplicates from repeated attempts.
+- Automation hours and weekdays were compared with UTC instead of local time.
 - The storage path check tested a folder relative to the working directory instead of the data root.
 
 ### Security

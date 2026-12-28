@@ -171,9 +171,9 @@ def update_automation_rule(
     
     for field, value in update_data.items():
         if field == "conditions" and value is not None:
-            setattr(db_rule, field, serialize_conditions(value))
+            setattr(db_rule, field, serialize_conditions(rule_update.conditions))
         elif field == "actions" and value is not None:
-            setattr(db_rule, field, serialize_actions(value))
+            setattr(db_rule, field, serialize_actions(rule_update.actions))
         else:
             setattr(db_rule, field, value)
     

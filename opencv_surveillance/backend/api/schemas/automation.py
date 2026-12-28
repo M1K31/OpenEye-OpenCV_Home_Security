@@ -9,9 +9,10 @@ Supports flexible conditions (cameras, time ranges, confidence thresholds)
 and multiple action types (notifications, recordings, webhooks, alerts).
 """
 
+import json
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator, validator
 
 
 # ============================================================
@@ -137,7 +138,13 @@ class AutomationRuleResponse(AutomationRuleBase):
     created_at: datetime
     updated_at: datetime
     trigger_count: int = 0
-    
+
+    @field_validator('conditions', 'actions', mode='before')
+    @classmethod
+    def read_stored_json(cls, value):
+        """The database keeps both as JSON text."""
+        return json.loads(value) if isinstance(value, str) else value
+
     class Config:
         from_attributes = True  # Enable ORM mode for SQLAlchemy models
 
