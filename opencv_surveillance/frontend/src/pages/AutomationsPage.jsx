@@ -104,8 +104,7 @@ const AutomationsPage = () => {
       const response = await apiClient.get('/faces/people');
       console.log('[AutomationsPage] API response:', response.data);
 
-      // Handle wrapped response format {people: [...], total: N}
-      const peopleData = response.data?.people || response.data || [];
+      const peopleData = response.data?.data || [];
       console.log('[AutomationsPage] People data:', peopleData);
 
       // Extract names from Person objects (each has name, photo_count, path)

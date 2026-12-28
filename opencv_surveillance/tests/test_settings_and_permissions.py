@@ -123,3 +123,37 @@ def test_an_unreadable_provider_is_listed_with_the_reason(client, admin_auth_hea
     listed = client.get("/api/notification-providers/", headers=admin_auth_headers)
     assert listed.status_code == 200
     assert "enter them again" in listed.json()["providers"][0]["test_error"]
+
+
+OVERLAY = {
+    "overlay_enabled": True,
+    "overlay_timestamp_enabled": False,
+    "overlay_custom_text": "Front door",
+    "overlay_position": "bottom-right",
+    "overlay_font_size": 2,
+    "overlay_font_color": "yellow",
+}
+
+
+def test_overlay_settings_read_back_as_saved(client, user_auth_headers, db_session):
+    crud.create_camera(db_session, {
+        "camera_id": "overlay_cam", "camera_type": "mock", "source": "mock"})
+    url = "/api/cameras/overlay_cam"
+    assert client.patch(url, json=OVERLAY, headers=user_auth_headers).status_code == 200
+    saved = client.get(url, headers=user_auth_headers).json()
+    assert {key: saved[key] for key in OVERLAY} == OVERLAY
+
+
+def test_saved_overlay_reaches_a_running_camera(monkeypatch):
+    """A save reloads the camera, and a restart reads the same values."""
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+
+    from backend.core import camera_manager as module
+
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = MagicMock(**OVERLAY)
+    monkeypatch.setattr(module, "get_db_context", lambda: nullcontext(db))
+    camera = MagicMock(camera_id="overlay_cam")
+    module.Camera.reload_settings_from_db(camera)
+    assert {key: getattr(camera, key) for key in OVERLAY} == OVERLAY

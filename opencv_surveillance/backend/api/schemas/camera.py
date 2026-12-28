@@ -199,6 +199,14 @@ class CameraResponse(CameraBase):
     created_at: datetime
     last_active_at: datetime
 
+    # Without these the settings dialog showed the defaults after every save.
+    overlay_enabled: Optional[bool] = None
+    overlay_timestamp_enabled: Optional[bool] = None
+    overlay_custom_text: Optional[str] = None
+    overlay_position: Optional[str] = None
+    overlay_font_size: Optional[int] = None
+    overlay_font_color: Optional[str] = None
+
     # Runtime state, distinct from is_active.
     #
     # is_active is configuration — "this camera is switched on" — and is stored in

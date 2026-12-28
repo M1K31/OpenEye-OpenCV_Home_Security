@@ -71,6 +71,18 @@ from backend.core.camera_security import decrypt_camera_source, redact_url_crede
 from backend.core.stream_relay import stream_relay
 
 
+def _overlay_settings(db_camera) -> Dict[str, Any]:
+    """The stored overlay choices, named as the camera's own attributes."""
+    return {
+        "overlay_enabled": db_camera.overlay_enabled is not False,
+        "overlay_timestamp_enabled": db_camera.overlay_timestamp_enabled is not False,
+        "overlay_custom_text": db_camera.overlay_custom_text or None,
+        "overlay_position": db_camera.overlay_position or "top-left",
+        "overlay_font_size": db_camera.overlay_font_size or 1,
+        "overlay_font_color": db_camera.overlay_font_color or "white",
+    }
+
+
 class Camera(ABC):
     """
     Enhanced Camera base class with granular controls.
@@ -550,6 +562,8 @@ class Camera(ABC):
 
                     # Update other settings
                     self.post_motion_cooldown = db_camera.post_motion_cooldown
+                    for name, value in _overlay_settings(db_camera).items():
+                        setattr(self, name, value)
 
                     print(f"Settings reloaded for camera '{self.camera_id}' from database")
                 # Session automatically closed by context manager
@@ -2225,6 +2239,7 @@ class CameraManager:
                         "saturation": db_camera.saturation,
                         "sharpness": db_camera.sharpness,
                         "noise_reduction_strength": db_camera.noise_reduction_strength,
+                        **_overlay_settings(db_camera),
                         # Video quality settings
                         "resolution": db_camera.resolution,
                         "fps_target": db_camera.fps_target,

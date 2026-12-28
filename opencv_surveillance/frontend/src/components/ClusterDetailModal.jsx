@@ -43,7 +43,7 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
   const loadExistingPeople = async () => {
     try {
       const response = await apiClient.get('/faces/people');
-      setExistingPeople(response.data?.items || []);
+      setExistingPeople(response.data?.data || []);
     } catch (err) {
       logger.error('Error loading people:', err);
       // Non-critical error, dropdown will just be empty
