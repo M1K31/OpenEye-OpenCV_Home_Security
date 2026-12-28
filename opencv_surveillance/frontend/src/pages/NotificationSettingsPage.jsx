@@ -143,8 +143,10 @@ const NotificationSettingsPage = () => {
         });
       }
 
-      await loadData();
+      // Closed first: the page stays usable while the list reloads, and closing
+      // afterwards could shut a form opened meanwhile.
       closeModal();
+      await loadData();
     } catch (err) {
       logger.error('Error saving provider:', err);
       alert(`Failed to save provider: ${describeApiError(err)}`);
