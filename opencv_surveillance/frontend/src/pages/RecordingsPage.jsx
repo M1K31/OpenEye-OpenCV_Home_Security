@@ -93,6 +93,7 @@ const RecordingsPage = () => {
   
   // Infinite scroll state (replacing pagination)
   const lastPageRef = useRef(1); // last page that loaded; a ref, so no loader reads an old value
+  const viewRef = useRef(0); // changes with the tab and the filters
   const loadRef = useRef(0); // newest load; an older one that answers late is ignored
   const [itemsPerPage] = useState(20);
   const [totalItems, setTotalItems] = useState(0);
@@ -112,6 +113,7 @@ const RecordingsPage = () => {
 
   // Load data only for active tab when filters change
   useEffect(() => {
+    viewRef.current += 1;
     setHasMore(true);
 
     // Recordings and snapshots share id numbers, and a selected row may no longer
@@ -347,9 +349,11 @@ const RecordingsPage = () => {
     }
     
     try {
+      const view = viewRef.current;
       await apiClient.delete(`/recordings/${recordingId}`);
       setRecordings(prev => prev.filter(item => recordingRowId(item) !== recordingId));
-      loadRecordings(true);
+      // Another list may be shown by now, and it is loading its own rows.
+      if (view === viewRef.current) loadRecordings(true);
     } catch (err) {
       logger.error('Error deleting recording:', err);
       alert('Failed to delete recording');
@@ -367,9 +371,11 @@ const RecordingsPage = () => {
     }
     
     try {
+      const view = viewRef.current;
       await apiClient.delete(`/motion-events/${eventId}`);
       setSnapshots(prev => prev.filter(item => item.id !== eventId));
-      loadSnapshots(true);
+      // Another list may be shown by now, and it is loading its own rows.
+      if (view === viewRef.current) loadSnapshots(true);
     } catch (err) {
       logger.error('Error deleting snapshot:', err);
       alert('Failed to delete snapshot');

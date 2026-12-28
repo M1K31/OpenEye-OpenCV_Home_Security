@@ -144,6 +144,24 @@ describe('selection', () => {
   });
 });
 
+it('a delete that finishes on another tab does not disturb that tab', async () => {
+  recordings = [{ recording_id: 1, camera_id: 'cam' }];
+  let finishDelete;
+  let answerSnapshots;
+  apiClient.delete.mockReturnValue(new Promise((resolve) => { finishDelete = resolve; }));
+  events = [new Promise((resolve) => { answerSnapshots = resolve; })];
+  render(<MemoryRouter><ConfirmProvider><RecordingsPage /></ConfirmProvider></MemoryRouter>);
+  await selected(0);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(apiClient.delete).toHaveBeenCalled());
+
+  fireEvent.click(screen.getByRole('button', { name: /Snapshots/ }));
+  await act(async () => finishDelete({}));
+  await act(async () => answerSnapshots(page([event(1)])));
+  expect(await screen.findByRole('button', { name: /Snapshots \(1\)/ })).toBeInTheDocument();
+});
+
 describe('scrolling', () => {
   it('ignores an answer for filters that are no longer chosen', async () => {
     let answerLate;
