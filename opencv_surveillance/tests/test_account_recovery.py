@@ -59,6 +59,25 @@ def test_created_administrator_is_an_administrator(db_session):
     assert recovery.create_admin(db_session, "owner", NEW).role == "admin"
 
 
+@pytest.mark.parametrize("role,active,code", [
+    ("viewer", True, 1), ("admin", True, 0), ("admin", False, 0)])
+def test_create_script_only_recovers_administrators(monkeypatch, capsys, role, active, code):
+    import create_admin_user as script
+
+    account = _account("admin", role)
+    account.is_active = active
+    changed = []
+    monkeypatch.setattr(recovery, "open_recovery_session", lambda: (None, "test.db"))
+    monkeypatch.setattr(recovery, "list_users", lambda db: [account])
+    monkeypatch.setattr(recovery, "reset_password", lambda db, user, pw: changed.append(user))
+    monkeypatch.setattr("builtins.input", lambda prompt: "admin" if "Username" in prompt else "y")
+    monkeypatch.setattr(script.getpass, "getpass", lambda prompt: NEW)
+
+    assert script.create_admin() == code
+    assert changed == ([account] if role == "admin" else [])
+    assert ("switched off" in capsys.readouterr().out) is not active
+
+
 def _run_list(app, home, cwd):
     env = {k: v for k, v in os.environ.items()
            if k not in ("DATABASE_URL", "OPENEYE_DATA_ROOT")}

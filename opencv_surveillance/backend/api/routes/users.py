@@ -450,7 +450,7 @@ def revoke_all_tokens(
 
 
 # One message for "no such account" and "account without 2FA", so the answer does
-# not reveal which usernames exist.
+# not tell the two apart. An account with 2FA necessarily gets another answer.
 RESET_UNAVAILABLE_MESSAGE = (
     "This account can't be reset here. A reset in the browser needs two-factor "
     "authentication on the account. Otherwise, run reset_admin_password.py on the "

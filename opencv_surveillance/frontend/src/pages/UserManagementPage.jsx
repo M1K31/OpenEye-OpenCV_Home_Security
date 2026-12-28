@@ -82,6 +82,7 @@ const UserManagementPage = () => {
       setUsers(response.data.users || []);
       setError(null);
     } catch (err) {
+      if (thisLoad !== latestLoad.current) return;
       setError('Failed to load users: ' + (describeApiError(err)));
     } finally {
       setLoading(false);
