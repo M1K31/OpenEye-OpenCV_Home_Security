@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Creating a user from the Users page discarded the role, display name and face profile, so every new account was a viewer.
 - Last login was never recorded.
 - A wrong current password was answered as an expired session, which signed the user out.
-- The reset form no longer reveals whether a username exists, and its fields tell the browser what they hold, so an unrelated saved login is less likely to be filled in.
+- The reset form gives the same answer for a missing account as for one without two-factor authentication. An account that has it still gets a different answer. The form's fields tell the browser what they hold, so an unrelated saved login is less likely to be filled in.
 - Errors in the Users dialogs appeared behind the dialog, and Escape did not close them.
 - Saving a profile or a user replaced the whole page with a loading screen.
 - Tests no longer write sign-ins to a real installation's audit log.

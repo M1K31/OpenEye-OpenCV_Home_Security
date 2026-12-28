@@ -28,7 +28,13 @@ def create_admin() -> int:
         username = input("Username (default: admin): ").strip() or "admin"
         existing = {user.username: user for user in recovery.list_users(db)}.get(username)
         if existing:
-            print(f"'{username}' already exists ({existing.role}).")
+            if existing.role != "admin":
+                raise recovery.RecoveryError(
+                    f"'{username}' exists but is not an administrator ({existing.role}). "
+                    "Choose another username.")
+            print(f"'{username}' is already an administrator.")
+            if not existing.is_active:
+                print("It is switched off. A new password also switches it on.")
             if input("Set a new password for it? (y/N): ").strip().lower() != "y":
                 print("Nothing changed.")
                 return 0
@@ -46,8 +52,7 @@ def create_admin() -> int:
             recovery.create_admin(db, username, password, email)
             print(f"Administrator {username} created.")
 
-        from backend.core.config import OPENEYE_PORT
-        print(f"Sign in at http://localhost:{OPENEYE_PORT}")
+        print("Sign in with it now.")
         return 0
     except recovery.RecoveryError as exc:
         print(f"Error: {exc}", file=sys.stderr)

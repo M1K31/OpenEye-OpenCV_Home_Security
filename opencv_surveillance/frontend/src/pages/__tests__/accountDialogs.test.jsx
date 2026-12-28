@@ -114,20 +114,26 @@ describe('user dialogs', () => {
     expect(within(dialog).getByRole('alert')).toHaveTextContent('Username already registered');
   });
 
-  it('ignores an older list that arrives after a newer one', async () => {
+  it.each([
+    ['list', (answer, list) => answer.resolve(list)],
+    ['failure', (answer) => answer.reject(new Error('offline'))],
+  ])('ignores an older %s that arrives after a newer list', async (_, arrive) => {
     const answers = [];
     show(<UserManagementPage />);
     const roles = await screen.findAllByRole('combobox');
     apiClient.patch.mockResolvedValue({ data: {} });
-    apiClient.get.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    apiClient.get.mockImplementation(() => new Promise((resolve, reject) => {
+      answers.push({ resolve, reject });
+    }));
     const list = (role) => ({ data: { users: [me, { ...me, id: 2, username: 'second', role }] } });
     fireEvent.change(roles[0], { target: { value: 'user' } });
     await waitFor(() => expect(answers).toHaveLength(1));
     fireEvent.change(roles[0], { target: { value: 'viewer' } });
     await waitFor(() => expect(answers).toHaveLength(2));
-    await act(async () => answers[1](list('viewer')));
-    await act(async () => answers[0](list('user')));
+    await act(async () => answers[1].resolve(list('viewer')));
+    await act(async () => arrive(answers[0], list('user')));
     expect(screen.getByRole('combobox')).toHaveValue('viewer');
+    expect(screen.queryByText(/Failed to load users/)).toBeNull();
   });
 });
 
