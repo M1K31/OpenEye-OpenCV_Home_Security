@@ -1,8 +1,11 @@
 // Copyright (c) 2025 Mikel Smart
 // This file is part of OpenEye-OpenCV_Home_Security
 
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useId, useRef, useCallback } from 'react';
 import './Modal.css';
+
+// Open modals, oldest first. Only the last one, the one on top, reacts to keys.
+const openModals = [];
 
 /**
  * Modal Component - Accessible modal dialog with backdrop blur
@@ -39,6 +42,7 @@ const Modal = ({
 }) => {
   const modalRef = useRef(null);
   const previousFocusRef = useRef(null);
+  const modalId = useId();
 
   // Focus trap - cycle through focusable elements
   const trapFocus = useCallback((e) => {
@@ -82,11 +86,17 @@ const Modal = ({
 
   // Handle escape key
   const handleKeyDown = useCallback((e) => {
-    if (e.key === 'Escape' && closeOnEscape) {
-      onClose();
+    if (openModals[openModals.length - 1] !== modalId) return;
+    if (e.key === 'Escape') {
+      // This dialog is on top, so Escape is its own even while it cannot be
+      // dismissed. Without this, a dialog underneath would close as well and
+      // lose what was typed into it.
+      e.stopPropagation();
+      if (closeOnEscape) onClose();
+      return;
     }
     trapFocus(e);
-  }, [closeOnEscape, onClose, trapFocus]);
+  }, [closeOnEscape, onClose, trapFocus, modalId]);
 
   // Focus capture/restore and body scroll lock — bound to open/close only.
   //
@@ -100,6 +110,7 @@ const Modal = ({
 
     // Remember where focus came from, so it can go back there on close.
     previousFocusRef.current = document.activeElement;
+    openModals.push(modalId);
 
     const focusTimer = setTimeout(() => {
       modalRef.current?.focus();
@@ -109,19 +120,22 @@ const Modal = ({
 
     return () => {
       clearTimeout(focusTimer);
+      openModals.splice(openModals.indexOf(modalId), 1);
       document.body.style.overflow = '';
       const returnTo = previousFocusRef.current;
       if (returnTo && typeof returnTo.focus === 'function') {
         returnTo.focus();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, modalId]);
 
   // Keyboard handling (Escape + focus trap) — rebinds when the handler changes.
+  // Listens in the capture phase to run before the dialogs that listen for
+  // Escape on the document themselves.
   useEffect(() => {
     if (!isOpen) return undefined;
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
   }, [isOpen, handleKeyDown]);
 
   // Handle backdrop click

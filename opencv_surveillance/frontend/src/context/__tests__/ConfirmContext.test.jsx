@@ -14,6 +14,7 @@ import {
 } from '@testing-library/react';
 import React, { useState } from 'react';
 import { ConfirmProvider, useConfirm } from '../ConfirmContext';
+import { useEscapeToClose } from '../../hooks/useEscapeToClose';
 
 afterEach(cleanup);
 
@@ -155,5 +156,48 @@ describe('wiring guard', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<Bare />)).toThrow(/within a <ConfirmProvider>/);
     spy.mockRestore();
+  });
+});
+
+describe('Escape belongs to the dialog on top', () => {
+  function Settings({ onClose, options }) {
+    useEscapeToClose(onClose);
+    return <Harness options={options} />;
+  }
+
+  const openOver = (options) => {
+    const onClose = vi.fn();
+    render(<ConfirmProvider><Settings onClose={onClose} options={options} /></ConfirmProvider>);
+    fireEvent.click(screen.getByText('trigger'));
+    return onClose;
+  };
+
+  it('cancels the confirmation and leaves the dialog underneath open', async () => {
+    const onClose = openOver({ message: 'Delete zone?' });
+    await screen.findByText('Delete zone?');
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(result()).toBe('false'));
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes nothing while an action is running', async () => {
+    let finish;
+    const onClose = openOver({
+      message: 'Delete zone?',
+      confirmText: 'Delete',
+      onConfirm: () => new Promise((resolve) => { finish = resolve; }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(result()).toBe('idle');
+
+    await act(async () => finish());
+    expect(result()).toBe('true');
   });
 });
