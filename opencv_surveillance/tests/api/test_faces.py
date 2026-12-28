@@ -159,9 +159,9 @@ class TestFaceClustering:
         data = response.json()
         assert "clusters" in data
 
-    def test_trigger_clustering(self, client, auth_headers):
+    def test_trigger_clustering(self, client, user_auth_headers):
         """Test triggering face clustering algorithm"""
-        response = client.post("/api/clusters/cluster", json={}, headers=auth_headers)
+        response = client.post("/api/clusters/cluster", json={}, headers=user_auth_headers)
         # Clustering may succeed or fail depending on available data
         assert response.status_code in [200, 400, 500]
 
@@ -183,7 +183,7 @@ class TestFaceClustering:
         assert data["id"] == cluster.id
         assert data["face_count"] == 5
 
-    def test_identify_cluster(self, client, auth_headers, db_session):
+    def test_identify_cluster(self, client, user_auth_headers, db_session):
         """Test assigning a person name to a cluster"""
         cluster = models.FaceCluster(
             label="0",
@@ -197,7 +197,7 @@ class TestFaceClustering:
         response = client.post(
             f"/api/clusters/{cluster.id}/assign-name",
             json={"person_name": "John Doe"},
-            headers=auth_headers
+            headers=user_auth_headers
         )
         # May succeed or fail depending on implementation
         assert response.status_code in [200, 400, 500]

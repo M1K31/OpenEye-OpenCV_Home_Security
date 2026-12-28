@@ -311,7 +311,41 @@ async def get_current_user(
     return user
 
 
+# What a view-only account may still send: its own sign-in, profile and alert
+# settings (those handlers check ownership), and exports, which only read.
+_VIEWER_WRITES = (
+    "/api/token",
+    "/api/auth/",
+    "/api/users/",
+    "/api/alerts/",
+    "/api/notification-providers/",
+    "/api/devices/register",
+    "/api/ecosystem/auth/step-up/",
+    "/api/recordings/export",
+    "/api/snapshots/export",
+    "/api/timeline/export-clip",
+)
+
+
+def _refuse_viewer_write(request: Optional[Request], user) -> None:
+    """
+    Keep the viewer role read-only, as the Users page describes it.
+
+    Checked here rather than on each route because only some routes asked for a
+    role, so a viewer could change settings, cameras and recordings. A route
+    added later is covered without its author remembering to.
+    """
+    if request is None or request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    if user.role == "viewer" and not request.url.path.startswith(_VIEWER_WRITES):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is view-only. Ask an administrator for more access.",
+        )
+
+
 async def get_current_active_user(
+    request: Request = None,
     current_user: user_schema.User = Depends(get_current_user),
 ) -> user_schema.User:
     """
@@ -328,6 +362,7 @@ async def get_current_active_user(
     """
     if not current_user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
+    _refuse_viewer_write(request, current_user)
     return current_user
 
 

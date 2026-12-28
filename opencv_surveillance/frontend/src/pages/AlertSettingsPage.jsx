@@ -29,13 +29,12 @@ const AlertSettingsPage = ({ embedded = false }) => {
 
   const loadConfiguration = async () => {
     try {
-      const response = await apiClient.get('/alerts/config?user_id=1');
+      const response = await apiClient.get('/alerts/config');
       if (response.data.length > 0) {
         setConfig(response.data[0]);
       } else {
         // Create default configuration
         setConfig({
-          user_id: 1,
           motion_alerts_enabled: true,
           face_recognition_alerts_enabled: true,
           unknown_face_alerts_enabled: true,
@@ -64,7 +63,6 @@ const AlertSettingsPage = ({ embedded = false }) => {
     } catch (error) {
       // Set default config on error to prevent null access
       setConfig({
-        user_id: 1,
         motion_alerts_enabled: true,
         face_recognition_alerts_enabled: true,
         unknown_face_alerts_enabled: true,
@@ -116,8 +114,6 @@ const AlertSettingsPage = ({ embedded = false }) => {
   };
 
   const saveConfiguration = async () => {
-    console.log('[AlertSettings] Starting saveConfiguration...');
-    console.log('[AlertSettings] Current config:', config);
     setSaving(true);
     try {
       // Clean the config data - convert empty strings to null
@@ -129,16 +125,13 @@ const AlertSettingsPage = ({ embedded = false }) => {
         webhook_url: config.webhook_url?.trim() || null,
       };
 
-      console.log('[AlertSettings] Cleaned config:', cleanConfig);
 
       if (cleanConfig.id) {
         // Update existing
-        console.log('[AlertSettings] Updating existing config ID:', cleanConfig.id);
         await apiClient.put(`/alerts/config/${cleanConfig.id}`, cleanConfig);
         showMessage('Configuration updated successfully', 'success');
       } else {
         // Create new
-        console.log('[AlertSettings] Creating new config');
         const response = await apiClient.post('/alerts/config', cleanConfig);
         setConfig(response.data);
         showMessage('Configuration created successfully', 'success');
@@ -152,7 +145,6 @@ const AlertSettingsPage = ({ embedded = false }) => {
       showMessage('Error saving configuration: ' + errorMsg, 'error');
     } finally {
       setSaving(false);
-      console.log('[AlertSettings] saveConfiguration complete');
     }
   };
 

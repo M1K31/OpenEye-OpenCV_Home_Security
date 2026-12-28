@@ -1324,6 +1324,12 @@ html.enhanced-touch-targets .clickable {
   justify-content: center;
 }
 
+/* "Show Keyboard Focus Indicators" turned off */
+html.hide-focus-indicators *:focus,
+html.hide-focus-indicators *:focus-visible {
+  outline: none !important;
+}
+
 /* 8pt grid spacing enforcement */
 html.use-8pt-grid .container,
 html.use-8pt-grid .card,

@@ -2,8 +2,9 @@
 # This file is part of OpenEye-OpenCV_Home_Security
 from sqlalchemy.orm import Session
 import hashlib
+import json
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from backend.core.config import REFRESH_TOKEN_EXPIRE_DAYS
 from backend.database import models
@@ -287,6 +288,41 @@ def get_system_setting(
 def get_all_system_settings(db: Session) -> List[models.SystemSettings]:
     """Get all system settings"""
     return db.query(models.SystemSettings).all()
+
+
+def parse_system_setting(setting: models.SystemSettings) -> Any:
+    """
+    A stored setting as its real type. The one reader for every caller.
+
+    Rows written before booleans were stored as booleans have the type "int" and
+    the text "True" or "False". Both int() and bool() get those wrong, and the
+    text "False" is truthy, so a switch turned off read as on.
+    """
+    value = setting.setting_value
+    if value is None:
+        return None
+    lowered = value.strip().lower()
+    kind = setting.setting_type
+    if kind == "boolean" or (kind == "int" and lowered in ("true", "false")):
+        return lowered in ("true", "1", "yes")
+    try:
+        if kind == "int":
+            return int(value)
+        if kind == "float":
+            return float(value)
+        if kind == "json":
+            return json.loads(value)
+    except ValueError:
+        pass
+    return value
+
+
+def get_typed_system_settings(db: Session) -> Dict[str, Any]:
+    """Every system setting, by key, as its real type."""
+    return {
+        setting.setting_key: parse_system_setting(setting)
+        for setting in get_all_system_settings(db)
+    }
 
 
 def set_system_setting(

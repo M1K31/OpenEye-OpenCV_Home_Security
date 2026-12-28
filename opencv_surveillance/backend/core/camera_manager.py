@@ -2200,30 +2200,9 @@ class CameraManager:
             # FIXED: Use context manager to prevent session leak (v3.6.0.1)
             with get_db_context() as db:
                 # Load system settings
-                from backend.database.crud import get_all_system_settings
+                from backend.database.crud import get_typed_system_settings
 
-                settings_list = get_all_system_settings(db)
-
-                # Convert list to dictionary
-                system_settings = {}
-                for setting in settings_list:
-                    try:
-                        if setting.setting_type == "int":
-                            system_settings[setting.setting_key] = int(
-                                setting.setting_value
-                            )
-                        elif setting.setting_type == "float":
-                            system_settings[setting.setting_key] = float(
-                                setting.setting_value
-                            )
-                        elif setting.setting_type == "boolean":
-                            system_settings[setting.setting_key] = (
-                                setting.setting_value.lower() == "true"
-                            )
-                        else:
-                            system_settings[setting.setting_key] = setting.setting_value
-                    except (ValueError, AttributeError):
-                        system_settings[setting.setting_key] = setting.setting_value
+                system_settings = get_typed_system_settings(db)
 
                 # Load camera-specific settings
                 db_camera = (

@@ -268,6 +268,14 @@ def auth_headers(client, test_user):
 
 
 @pytest.fixture
+def user_auth_headers(db_session, test_user, auth_headers):
+    """Headers for an account with the "user" role: may control cameras, unlike a viewer."""
+    test_user.role = "user"
+    db_session.commit()
+    return auth_headers
+
+
+@pytest.fixture
 def test_camera(db_session):
     """Create a test camera in the database"""
     camera = models.Camera(

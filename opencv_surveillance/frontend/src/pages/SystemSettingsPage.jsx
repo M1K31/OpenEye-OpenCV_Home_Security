@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
 import AlertSettingsPage from './AlertSettingsPage';
 import { describeApiError } from '../utils/apiError';
+import { applyUiSettings } from '../utils/uiSettings';
 import { useConfirm } from '../context/ConfirmContext';
 import BackupRestorePanel from '../components/BackupRestorePanel';
 
@@ -76,30 +77,29 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
   const [ecoSecretInput, setEcoSecretInput] = useState('');
   const [ecoSecretGenerated, setEcoSecretGenerated] = useState('');
 
+  // The last values the server confirmed; null until loaded.
+  const savedSettings = useRef(null);
+
   // Load settings
   useEffect(() => {
     loadSettings();
+    // Leaving without saving puts the interface back as it was saved.
+    return () => {
+      if (savedSettings.current) applyUiSettings(savedSettings.current);
+    };
   }, []);
+
+  // Preview the accessibility switches as they change.
+  useEffect(() => {
+    if (savedSettings.current) applyUiSettings(settings);
+  }, [settings]);
 
   const loadSettings = async () => {
     try {
       const response = await apiClient.get('/settings');
-      setSettings(response.data);
-      
-      // Apply UI accessibility settings to DOM immediately
-      if (response.data.reduce_motion) {
-        document.documentElement.classList.add('reduce-motion');
-      }
-      if (response.data.use_8pt_grid) {
-        document.documentElement.classList.add('use-8pt-grid');
-      }
-      if (response.data.enhanced_touch_targets) {
-        document.documentElement.classList.add('enhanced-touch-targets');
-      }
-      if (response.data.show_focus_indicators === false) {
-        document.documentElement.classList.add('hide-focus-indicators');
-      }
-      
+      savedSettings.current = response.data;
+      // Merged, so a setting that was never saved keeps its default.
+      setSettings(prev => ({ ...prev, ...response.data }));
       setLoading(false);
     } catch (error) {
       logger.error('Error loading settings:', error);
@@ -206,8 +206,9 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
 
     try {
       // Skip path validation for now - just save
-      const response = await apiClient.patch('/settings', settings);
-      setMessage({ type: 'success', text: '✓ Settings saved successfully! Restart server for changes to take effect.' });
+      await apiClient.patch('/settings', settings);
+      savedSettings.current = settings;
+      setMessage({ type: 'success', text: 'Settings saved successfully! Restart server for changes to take effect.' });
       setSaving(false);
     } catch (error) {
       logger.error('Error saving settings:', error);
@@ -252,7 +253,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
     }
     try {
       await apiClient.post('/ecosystem/secret', { secret: value, overwrite: !!overwrite });
-      setMessage({ type: 'success', text: '✓ Shared secret saved. Restart apps to apply.' });
+      setMessage({ type: 'success', text: 'Shared secret saved. Restart apps to apply.' });
       setEcoSecretInput('');
       refreshEcoSecretStatus();
     } catch (error) {
@@ -282,7 +283,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
     try {
       const { data } = await apiClient.post('/ecosystem/secret/generate');
       setEcoSecretGenerated(data.secret || '');
-      setMessage({ type: 'success', text: '✓ New shared secret generated. Copy it to your other devices.' });
+      setMessage({ type: 'success', text: 'New shared secret generated. Copy it to your other devices.' });
       refreshEcoSecretStatus();
     } catch (error) {
       setMessage({ type: 'error', text: describeApiError(error, 'Failed to generate secret') });
@@ -292,7 +293,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
   const copyEcoSecret = () => {
     if (!ecoSecretGenerated) return;
     navigator.clipboard?.writeText(ecoSecretGenerated).then(
-      () => setMessage({ type: 'success', text: '✓ Copied to clipboard.' }),
+      () => setMessage({ type: 'success', text: 'Copied to clipboard.' }),
       () => setMessage({ type: 'error', text: 'Press Cmd/Ctrl+C to copy.' })
     );
   };
@@ -504,7 +505,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
                 type="button"
                 title="Enter path with helpful examples"
               >
-                � Set Path
+                📁 Set Path
               </button>
             </div>
             {pathValidation.recordings_path && (
@@ -537,7 +538,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
                 type="button"
                 title="Enter path with helpful examples"
               >
-                � Set Path
+                📁 Set Path
               </button>
             </div>
             {pathValidation.faces_path && (
@@ -688,16 +689,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
               <input
                 type="checkbox"
                 checked={settings.reduce_motion || false}
-                onChange={(e) => {
-                  const newValue = e.target.checked;
-                  handleInputChange('reduce_motion', newValue);
-                  // Apply immediately to DOM
-                  if (newValue) {
-                    document.documentElement.classList.add('reduce-motion');
-                  } else {
-                    document.documentElement.classList.remove('reduce-motion');
-                  }
-                }}
+                onChange={(e) => handleInputChange('reduce_motion', e.target.checked)}
                 style={styles.checkbox}
               />
               <div style={styles.checkboxContent}>
@@ -715,16 +707,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
               <input
                 type="checkbox"
                 checked={settings.use_8pt_grid || false}
-                onChange={(e) => {
-                  const newValue = e.target.checked;
-                  handleInputChange('use_8pt_grid', newValue);
-                  // Apply immediately to DOM
-                  if (newValue) {
-                    document.documentElement.classList.add('use-8pt-grid');
-                  } else {
-                    document.documentElement.classList.remove('use-8pt-grid');
-                  }
-                }}
+                onChange={(e) => handleInputChange('use_8pt_grid', e.target.checked)}
                 style={styles.checkbox}
               />
               <div style={styles.checkboxContent}>
@@ -742,16 +725,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
               <input
                 type="checkbox"
                 checked={settings.enhanced_touch_targets || false}
-                onChange={(e) => {
-                  const newValue = e.target.checked;
-                  handleInputChange('enhanced_touch_targets', newValue);
-                  // Apply immediately to DOM
-                  if (newValue) {
-                    document.documentElement.classList.add('enhanced-touch-targets');
-                  } else {
-                    document.documentElement.classList.remove('enhanced-touch-targets');
-                  }
-                }}
+                onChange={(e) => handleInputChange('enhanced_touch_targets', e.target.checked)}
                 style={styles.checkbox}
               />
               <div style={styles.checkboxContent}>

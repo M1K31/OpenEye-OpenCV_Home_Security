@@ -50,7 +50,7 @@ class TestCamerasAPI:
         response = client.get("/api/cameras/nonexistent", headers=auth_headers)
         assert response.status_code == 404
 
-    def test_create_camera(self, client, auth_headers):
+    def test_create_camera(self, client, user_auth_headers):
         """Test creating a new camera"""
         camera_data = {
             "camera_id": "new_camera",
@@ -60,7 +60,7 @@ class TestCamerasAPI:
             "face_detection_enabled": False,
             "recording_enabled": False
         }
-        response = client.post("/api/cameras/", json=camera_data, headers=auth_headers)
+        response = client.post("/api/cameras/", json=camera_data, headers=user_auth_headers)
         # The endpoint declares 201 Created, which is the correct status for a
         # successful resource creation.
         assert response.status_code == 201
@@ -68,17 +68,17 @@ class TestCamerasAPI:
         assert data["camera_id"] == "new_camera"
         assert data["camera_type"] == "rtsp"
 
-    def test_create_camera_duplicate_id(self, client, auth_headers, test_camera):
+    def test_create_camera_duplicate_id(self, client, user_auth_headers, test_camera):
         """Test creating a camera with duplicate ID"""
         camera_data = {
             "camera_id": test_camera.camera_id,  # Duplicate ID
             "camera_type": "rtsp",
             "source": "rtsp://example.com/stream"
         }
-        response = client.post("/api/cameras/", json=camera_data, headers=auth_headers)
+        response = client.post("/api/cameras/", json=camera_data, headers=user_auth_headers)
         assert response.status_code == 400  # Bad request
 
-    def test_update_camera(self, client, auth_headers, test_camera):
+    def test_update_camera(self, client, user_auth_headers, test_camera):
         """Test updating camera configuration"""
         update_data = {
             "camera_type": "rtsp",
@@ -87,23 +87,23 @@ class TestCamerasAPI:
         response = client.put(
             f"/api/cameras/{test_camera.camera_id}",
             json=update_data,
-            headers=auth_headers
+            headers=user_auth_headers
         )
         assert response.status_code == 200
         data = response.json()
         assert data["camera_type"] == "rtsp"
         assert data["motion_detection_enabled"] is False
 
-    def test_delete_camera(self, client, auth_headers, test_camera):
+    def test_delete_camera(self, client, user_auth_headers, test_camera):
         """Test deleting a camera"""
         response = client.delete(
             f"/api/cameras/{test_camera.camera_id}",
-            headers=auth_headers
+            headers=user_auth_headers
         )
         assert response.status_code == 200
 
         # Verify camera is deleted
-        response = client.get(f"/api/cameras/{test_camera.camera_id}", headers=auth_headers)
+        response = client.get(f"/api/cameras/{test_camera.camera_id}", headers=user_auth_headers)
         assert response.status_code == 404
 
     def test_camera_statistics(self, client, auth_headers, test_camera):
@@ -124,20 +124,20 @@ class TestCamerasAPI:
 class TestCameraControl:
     """Test suite for camera control operations"""
 
-    def test_activate_camera(self, client, auth_headers, test_camera):
+    def test_activate_camera(self, client, user_auth_headers, test_camera):
         """Test activating a camera (the route is /activate, not /start)"""
         response = client.post(
             f"/api/cameras/{test_camera.camera_id}/activate",
-            headers=auth_headers
+            headers=user_auth_headers
         )
         # May return 200 (success) or 500 (if no actual camera hardware)
         assert response.status_code in [200, 500]
 
-    def test_deactivate_camera(self, client, auth_headers, test_camera):
+    def test_deactivate_camera(self, client, user_auth_headers, test_camera):
         """Test deactivating a camera (the route is /deactivate, not /stop)"""
         response = client.post(
             f"/api/cameras/{test_camera.camera_id}/deactivate",
-            headers=auth_headers
+            headers=user_auth_headers
         )
         assert response.status_code in [200, 404]
 

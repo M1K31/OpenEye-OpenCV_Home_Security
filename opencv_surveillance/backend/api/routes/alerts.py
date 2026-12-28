@@ -27,13 +27,19 @@ router = APIRouter()
 class AlertConfigCreate(BaseModel):
     """Schema for creating/updating alert configuration"""
 
-    user_id: int = 1  # Default to user 1 for now
-
     # Alert types
     motion_alerts_enabled: bool = True
     face_recognition_alerts_enabled: bool = True
     unknown_face_alerts_enabled: bool = True
     recording_alerts_enabled: bool = False
+
+    # Object detection alerts. Without these the switches were accepted and
+    # silently dropped.
+    object_detection_alerts_enabled: bool = True
+    vehicle_alerts_enabled: bool = True
+    animal_alerts_enabled: bool = True
+    package_alerts_enabled: bool = True
+    identified_object_alerts_enabled: bool = True
 
     # Channels
     email_enabled: bool = True
@@ -60,6 +66,7 @@ class AlertConfigResponse(AlertConfigCreate):
     """Schema for alert configuration response"""
 
     id: int
+    user_id: int
     created_at: datetime
     updated_at: datetime
 
@@ -103,24 +110,35 @@ class TestAlertRequest(BaseModel):
 # separate session provider from the rest of the app).
 
 
+def _own_config(db: Session, config_id: int, current_user):
+    """The caller's own configuration, or 404. It holds contact details."""
+    config = (
+        db.query(alert_models.AlertConfiguration)
+        .filter(
+            alert_models.AlertConfiguration.id == config_id,
+            alert_models.AlertConfiguration.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not config:
+        raise HTTPException(status_code=404,
+                            detail="Alert configuration not found")
+    return config
+
+
 # API Endpoints
 
 
 @router.get("/alerts/config", response_model=List[AlertConfigResponse])
 def get_alert_configurations(
-        user_id: int = Query(
-            1,
-            description="User ID"),
         db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user)):
     """
-    Get alert configurations for a user
-
-    Returns all alert configurations. For now, we use user_id=1 as default.
+    Get the signed-in user's alert configurations
     """
     configs = (
         db.query(alert_models.AlertConfiguration)
-        .filter(alert_models.AlertConfiguration.user_id == user_id)
+        .filter(alert_models.AlertConfiguration.user_id == current_user.id)
         .all()
     )
 
@@ -142,18 +160,19 @@ def create_alert_configuration(
     # Check if config already exists for this user
     existing = (
         db.query(alert_models.AlertConfiguration)
-        .filter(alert_models.AlertConfiguration.user_id == config.user_id)
+        .filter(alert_models.AlertConfiguration.user_id == current_user.id)
         .first()
     )
 
     if existing:
         raise HTTPException(
             status_code=400,
-            detail=f"Alert configuration already exists for user {config.user_id}. Use PUT to update.",
+            detail="Alert configuration already exists. Use PUT to update.",
         )
 
     # Create new configuration
-    db_config = alert_models.AlertConfiguration(**config.model_dump())
+    db_config = alert_models.AlertConfiguration(
+        user_id=current_user.id, **config.model_dump())
     db.add(db_config)
     db.commit()
     db.refresh(db_config)
@@ -168,15 +187,7 @@ def update_alert_configuration(
     """
     Update an existing alert configuration
     """
-    db_config = (
-        db.query(alert_models.AlertConfiguration)
-        .filter(alert_models.AlertConfiguration.id == config_id)
-        .first()
-    )
-
-    if not db_config:
-        raise HTTPException(status_code=404,
-                            detail="Alert configuration not found")
+    db_config = _own_config(db, config_id, current_user)
 
     # Update fields
     for key, value in config.model_dump().items():
@@ -194,15 +205,7 @@ def delete_alert_configuration(config_id: int, db: Session = Depends(get_db), cu
     """
     Delete an alert configuration
     """
-    db_config = (
-        db.query(alert_models.AlertConfiguration)
-        .filter(alert_models.AlertConfiguration.id == config_id)
-        .first()
-    )
-
-    if not db_config:
-        raise HTTPException(status_code=404,
-                            detail="Alert configuration not found")
+    db_config = _own_config(db, config_id, current_user)
 
     db.delete(db_config)
     db.commit()
@@ -282,15 +285,7 @@ async def test_alert(request: TestAlertRequest, db: Session = Depends(get_db), c
     from backend.services.notification_service import get_notification_service
 
     # Get configuration
-    config = (
-        db.query(alert_models.AlertConfiguration)
-        .filter(alert_models.AlertConfiguration.id == request.alert_config_id)
-        .first()
-    )
-
-    if not config:
-        raise HTTPException(status_code=404,
-                            detail="Alert configuration not found")
+    config = _own_config(db, request.alert_config_id, current_user)
 
     notification_service = get_notification_service()
 
