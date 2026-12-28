@@ -69,6 +69,9 @@ const LazyVideo = ({ src, recordingId, style }) => {
   );
 };
 
+// The recordings API returns recording_id, not id. Snapshots have an id.
+const rowId = (item) => item.recording_id || item.id;
+
 const RecordingsPage = () => {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -89,6 +92,7 @@ const RecordingsPage = () => {
   
   // Infinite scroll state (replacing pagination)
   const lastPageRef = useRef(1); // last page that loaded; a ref, so no loader reads an old value
+  const loadRef = useRef(0); // newest load; an older one that answers late is ignored
   const [itemsPerPage] = useState(20);
   const [totalItems, setTotalItems] = useState(0);
   const [hasMore, setHasMore] = useState(true);
@@ -163,6 +167,9 @@ const RecordingsPage = () => {
   };
 
   const loadRecordings = async (reset = false) => {
+    // Only a reset replaces what is loading. Scrolling never runs beside another load.
+    const load = ++loadRef.current;
+    const isCurrent = () => load === loadRef.current;
     try {
       if (reset) {
         setLoading(true);
@@ -197,6 +204,7 @@ const RecordingsPage = () => {
 
       const queryString = params.toString();
       const response = await apiClient.get(`/recordings/${queryString ? '?' + queryString : ''}`);
+      if (!isCurrent()) return;
 
       // Handle new paginated response format
       const recordingsData = response.data?.data ||
@@ -230,15 +238,21 @@ const RecordingsPage = () => {
       
       setError('');
     } catch (err) {
+      if (!isCurrent()) return;
       logger.error('Error loading recordings:', err);
       setError('Failed to load recordings');
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
   const loadSnapshots = async (reset = false) => {
+    // Only a reset replaces what is loading. Scrolling never runs beside another load.
+    const load = ++loadRef.current;
+    const isCurrent = () => load === loadRef.current;
     try {
       if (reset) {
         setLoading(true);
@@ -276,6 +290,7 @@ const RecordingsPage = () => {
       
       // Load motion events (includes events with AND without face detection)
       const response = await apiClient.get(`/motion-events/${queryString ? '?' + queryString : ''}`);
+      if (!isCurrent()) return;
       // Handle wrapped response (backward compatible with v3.5.2)
       const events = response.data.events || response.data;
       const snapshotsData = Array.isArray(events) ? events : [];
@@ -304,11 +319,14 @@ const RecordingsPage = () => {
 
       setError('');
     } catch (err) {
+      if (!isCurrent()) return;
       logger.error('Error loading snapshots:', err);
       setError('Failed to load snapshots');
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -324,7 +342,7 @@ const RecordingsPage = () => {
     
     try {
       await apiClient.delete(`/recordings/${recordingId}`);
-      setRecordings(prev => prev.filter(item => item.id !== recordingId));
+      setRecordings(prev => prev.filter(item => rowId(item) !== recordingId));
       loadRecordings(true);
     } catch (err) {
       logger.error('Error deleting recording:', err);
@@ -359,7 +377,7 @@ const RecordingsPage = () => {
       setSelectAll(false);
     } else {
       const items = activeTab === 'videos' ? recordings : snapshots;
-      setSelectedItems(items.map(item => item.id));
+      setSelectedItems(items.map(rowId));
       setSelectAll(true);
     }
   };
@@ -391,7 +409,7 @@ const RecordingsPage = () => {
       // Take the deleted rows out first, so they are gone even if the reload
       // fails. Returns the loader promise so callers can serialize reloads
       // across retries.
-      const remaining = (prev) => prev.filter(item => !deletedIds.has(item.id));
+      const remaining = (prev) => prev.filter(item => !deletedIds.has(rowId(item)));
       if (activeTab === 'videos') {
         setRecordings(remaining);
         return loadRecordings(true);
@@ -709,8 +727,7 @@ const RecordingsPage = () => {
                 </div>
               ) : (
                 displayedRecordings.map((recording) => {
-                  // API returns recording_id, not id
-                  const recordingId = recording.recording_id || recording.id;
+                  const recordingId = rowId(recording);
                   return (
                   <div key={recordingId} style={styles.recordingCard}>
                     <div style={styles.recordingHeader}>

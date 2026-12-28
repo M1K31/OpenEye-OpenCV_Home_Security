@@ -2,7 +2,7 @@
 // This file is part of OpenEye-OpenCV_Home_Security
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import apiClient from '../../api/apiClient';
@@ -16,12 +16,14 @@ const event = (id) => ({
 });
 const failure = (status) => Object.assign(new Error('failed'), { response: { status } });
 
+let recordings; // answer to /recordings/
 let events; // answers to /motion-events/, in order; the last one repeats
 let requests;
 let scroll;
 
 beforeEach(() => {
   requests = [];
+  recordings = [];
   vi.stubGlobal('IntersectionObserver', class {
     constructor(callback) { scroll = () => callback([{ isIntersecting: true }]); }
     observe() {}
@@ -29,11 +31,12 @@ beforeEach(() => {
     disconnect() {}
   });
   apiClient.get.mockImplementation(async (url) => {
+    if (url.startsWith('/recordings/')) return { data: recordings };
     if (!url.startsWith('/motion-events/')) return { data: [] };
     requests.push(new URLSearchParams(url.split('?')[1]).get('page'));
     const answer = events.length > 1 ? events.shift() : events[0];
     if (answer instanceof Error) throw answer;
-    return { data: answer };
+    return { data: await answer };
   });
 });
 
@@ -55,7 +58,8 @@ async function deleteAll(count) {
   await selected(0);
   fireEvent.click(screen.getByRole('switch'));
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(`Delete Selected \\(${count}\\)`) }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 }
 
 describe('snapshots that cannot be loaded', () => {
@@ -97,7 +101,42 @@ describe('batch delete', () => {
   });
 });
 
+describe('recordings, which have a recording_id instead of an id', () => {
+  it('are selected and removed by it', async () => {
+    recordings = [{ recording_id: 42, camera_id: 'cam', timestamp: '2026-12-01T10:00:00' }];
+    apiClient.delete.mockResolvedValue({});
+    render(<MemoryRouter><ConfirmProvider><RecordingsPage /></ConfirmProvider></MemoryRouter>);
+    await screen.findByRole('button', { name: /Videos \(1\)/ });
+    apiClient.get.mockRejectedValue(failure(500)); // the reload after the delete fails
+
+    await deleteAll(1);
+    expect(await screen.findByRole('button', { name: /Videos \(0\)/ })).toBeInTheDocument();
+    expect(apiClient.delete).toHaveBeenCalledWith('/recordings/42');
+  });
+});
+
 describe('scrolling', () => {
+  it('ignores an answer for filters that are no longer chosen', async () => {
+    let answerLate;
+    events = [
+      page([event(1)], true),
+      new Promise((resolve) => { answerLate = resolve; }),
+      page([event(3)], true),
+      page([event(4)], true),
+    ];
+    await openSnapshots();
+    await screen.findByRole('button', { name: /Snapshots \(1\)/ });
+    await act(async () => scroll());
+
+    fireEvent.change(screen.getByPlaceholderText('Enter person name...'), { target: { value: 'Sam' } });
+    await waitFor(() => expect(requests).toEqual(['1', '2', '1']));
+    await act(async () => answerLate(page([event(2)], true)));
+    expect(screen.getByRole('button', { name: /Snapshots \(1\)/ })).toBeInTheDocument();
+
+    await act(async () => scroll());
+    expect(requests).toEqual(['1', '2', '1', '2']);
+  });
+
   it('asks for each page once, and for the same page after a failure', async () => {
     events = [page([event(1)], true), page([event(2)], true), failure(500), page([event(1)], true)];
     await openSnapshots();
