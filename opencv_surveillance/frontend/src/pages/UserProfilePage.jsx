@@ -15,6 +15,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/apiClient';
+import authService from '../services/authService';
+import ChangePasswordModal from '../components/ChangePasswordModal';
 import { logger } from '../utils/logger';
 import ThemeSelectorPage from './ThemeSelectorPage';
 import './UserProfilePage.css';
@@ -29,6 +31,7 @@ const UserProfilePage = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   
   // Available options
   const [faceProfiles, setFaceProfiles] = useState([]);
@@ -86,8 +89,9 @@ const UserProfilePage = () => {
     loadCameras();
   }, []);
   
+  // `loading` covers the first load only. Setting it again after a save would
+  // replace the whole page with the spinner and lose the scroll position.
   const loadUserData = async () => {
-    setLoading(true);
     try {
       // Get current user
       const userResponse = await apiClient.get('/users/me');
@@ -221,6 +225,15 @@ const UserProfilePage = () => {
     );
   }
   
+  if (!user) {
+    return (
+      <div className="user-profile-page">
+        <p role="alert">{message?.text || 'Your profile could not be loaded.'}</p>
+        <button className="btn btn-secondary" onClick={loadUserData}>Try Again</button>
+      </div>
+    );
+  }
+
   return (
     <div className="user-profile-page">
       <header className="page-header">
@@ -584,10 +597,15 @@ const UserProfilePage = () => {
             </p>
             <button 
               className="btn btn-secondary"
-              onClick={() => navigate('/settings?tab=security')}
+              onClick={() => setShowChangePassword(true)}
             >
               Change Password
             </button>
+            <ChangePasswordModal
+              isOpen={showChangePassword}
+              onClose={() => setShowChangePassword(false)}
+              user={user}
+            />
           </section>
           
           <section className="settings-section">
@@ -610,7 +628,7 @@ const UserProfilePage = () => {
             </div>
             <button 
               className="btn btn-secondary"
-              onClick={() => navigate('/settings?tab=security')}
+              onClick={() => navigate('/system?tab=2fa')}
             >
               {user.two_factor_enabled ? 'Manage 2FA' : 'Enable 2FA'}
             </button>
@@ -633,7 +651,7 @@ const UserProfilePage = () => {
                   try {
                     await apiClient.post('/token/revoke-all');
                     showMessage('All sessions revoked. You will be logged out.');
-                    setTimeout(() => navigate('/login'), 2000);
+                    setTimeout(() => authService.handleAuthFailure(), 2000);
                   } catch (err) {
                     showMessage('Failed to revoke sessions', 'error');
                   }

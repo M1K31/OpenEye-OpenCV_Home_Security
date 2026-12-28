@@ -163,6 +163,9 @@ const LoginPage = ({ setToken }) => {
                     placeholder="000000"
                     value={totpToken}
                     onChange={(e) => setTotpToken(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    name="totp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     fullWidth
                   />
                   <Button

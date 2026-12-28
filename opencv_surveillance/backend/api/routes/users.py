@@ -23,6 +23,18 @@ router = APIRouter()
 audit_logger = get_audit_logger()
 
 
+def _start_session(db: Session, user, device_info, ip_address) -> dict:
+    """
+    Issue tokens for a completed sign-in and record when it happened.
+
+    Every sign-in path goes through here. A token refresh does not: that is the
+    same session carrying on, not a new sign-in.
+    """
+    user.last_login = utcnow()
+    # create_tokens commits.
+    return auth.create_tokens(db, user, device_info, ip_address)
+
+
 @router.post("/users/", response_model=user_schema.User)
 def create_user(
     user: user_schema.UserCreate,
@@ -53,6 +65,11 @@ def login_for_access_token(
         db: Session = Depends(get_db)):
     user = auth.authenticate_user(db, form_data.username, form_data.password)
     if not user:
+        audit_logger.log_login(
+            form_data.username,
+            request.client.host if request.client else "unknown",
+            success=False,
+            reason="Invalid credentials")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
@@ -71,7 +88,7 @@ def login_for_access_token(
     # v3.8.0: Create both access and refresh tokens
     device_info = request.headers.get("User-Agent", "Unknown")
     ip_address = request.client.host if request.client else None
-    tokens = auth.create_tokens(db, user, device_info, ip_address)
+    tokens = _start_session(db, user, device_info, ip_address)
 
     # Log successful login
     audit_logger.log_login(user.username, ip_address or "unknown", success=True)
@@ -122,7 +139,7 @@ def login_with_2fa(
     if not user.two_factor_enabled:
         # User doesn't have 2FA - proceed with normal login
         # v3.8.0: Create both access and refresh tokens
-        tokens = auth.create_tokens(db, user, device_info, ip_address)
+        tokens = _start_session(db, user, device_info, ip_address)
         audit_logger.log_login(user.username, ip_address or "unknown", success=True)
         auth.set_media_auth_cookie(response, tokens["access_token"])
         tokens["requires_2fa"] = False
@@ -248,7 +265,7 @@ def login_with_2fa(
 
     # Create token pair
     # v3.8.0: Create both access and refresh tokens
-    tokens = auth.create_tokens(db, user, device_info, ip_address)
+    tokens = _start_session(db, user, device_info, ip_address)
 
     # Log successful 2FA login
     audit_logger.log_login(user.username, ip_address or "unknown", success=True)
@@ -432,6 +449,15 @@ def revoke_all_tokens(
 # ============================================================================
 
 
+# One message for "no such account" and "account without 2FA", so the answer does
+# not reveal which usernames exist.
+RESET_UNAVAILABLE_MESSAGE = (
+    "This account can't be reset here. A reset in the browser needs two-factor "
+    "authentication on the account. Otherwise, run reset_admin_password.py on the "
+    "computer OpenEye runs on."
+)
+
+
 @router.post("/auth/check-2fa-status", response_model=reset_schema.Check2FAStatusResponse)
 def check_2fa_status_for_reset(
     request: reset_schema.Check2FAStatusRequest,
@@ -462,14 +488,14 @@ def check_2fa_status_for_reset(
         return reset_schema.Check2FAStatusResponse(
             username=request.username,
             two_factor_enabled=False,
-            message="Password reset is only available for users with Two-Factor Authentication enabled."
+            message=RESET_UNAVAILABLE_MESSAGE
         )
 
     if not user.two_factor_enabled:
         return reset_schema.Check2FAStatusResponse(
             username=request.username,
             two_factor_enabled=False,
-            message="Password reset requires Two-Factor Authentication. Please contact an administrator to reset your password."
+            message=RESET_UNAVAILABLE_MESSAGE
         )
 
     return reset_schema.Check2FAStatusResponse(
@@ -928,8 +954,10 @@ async def change_password(
     
     # Verify current password
     if not auth.verify_password(password_change.current_password, user.hashed_password):
+        # 400, not 401: the session is valid. Clients treat 401 as an expired
+        # session and sign the user out.
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect"
         )
     

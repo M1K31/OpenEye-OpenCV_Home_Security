@@ -1,62 +1,60 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Smart Industries LLC (Mikel Smart)
+# This file is part of OpenEye-OpenCV_Home_Security
 """
-Reset admin user password to a custom value
+Set a new password for an OpenEye account, on the machine OpenEye runs on.
+
+    python reset_admin_password.py                  # the only administrator
+    python reset_admin_password.py --username mikel # a named account
+    python reset_admin_password.py --list           # show the accounts
+
+Changes the same database the server uses, wherever it is run from. Every
+session the account has open is ended.
 """
-import sys
-import bcrypt
+import argparse
 import getpass
+import sys
+from pathlib import Path
 
-def hash_password(password: str) -> str:
-    """Hash password using bcrypt"""
-    pwd_bytes = password.encode('utf-8')
-    salt = bcrypt.gensalt()
-    hashed = bcrypt.hashpw(pwd_bytes, salt)
-    return hashed.decode('utf-8')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# Get password from user
-print("Reset Admin Password")
-print("=" * 40)
-new_password = getpass.getpass("Enter new password for admin: ")
-confirm_password = getpass.getpass("Confirm password: ")
+from backend.core import account_recovery as recovery  # noqa: E402
 
-if new_password != confirm_password:
-    print("❌ Passwords do not match!")
-    sys.exit(1)
 
-if len(new_password) < 4:
-    print("❌ Password must be at least 4 characters!")
-    sys.exit(1)
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Reset an OpenEye password.")
+    parser.add_argument("--username", help="account to change (default: the only administrator)")
+    parser.add_argument("--list", action="store_true", help="show the accounts and exit")
+    args = parser.parse_args(argv)
 
-# Hash the password
-hashed_password = hash_password(new_password)
+    db = None
+    try:
+        db, database = recovery.open_recovery_session()
+        print(f"Database: {database}")
+        users = recovery.list_users(db)
 
-# Update the database
-import sqlite3
-conn = sqlite3.connect('surveillance.db')
-cursor = conn.cursor()
+        if args.list:
+            for user in users:
+                state = "" if user.is_active else ", inactive"
+                print(f"  {user.username} ({user.role}{state})")
+            return 0
 
-# Check if admin user exists
-cursor.execute("SELECT id FROM users WHERE username = 'admin'")
-existing_user = cursor.fetchone()
+        user = recovery.choose_account(users, args.username)
+        print(f"Account:  {user.username} ({user.role})")
+        password = getpass.getpass("New password: ")
+        if password != getpass.getpass("Confirm password: "):
+            raise recovery.RecoveryError("The passwords do not match.")
 
-if existing_user:
-    # Update existing admin user's password
-    cursor.execute(
-        "UPDATE users SET hashed_password = ? WHERE username = 'admin'",
-        (hashed_password,)
-    )
-    print("✅ Admin password updated successfully!")
-else:
-    # Create new admin user
-    cursor.execute(
-        "INSERT INTO users (username, hashed_password, is_active) VALUES (?, ?, ?)",
-        ('admin', hashed_password, True)
-    )
-    print("✅ Admin user created successfully!")
+        recovery.reset_password(db, user, password)
+        print(f"Password changed for {user.username}. Sign in with it now.")
+        return 0
+    except recovery.RecoveryError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if db is not None:
+            db.close()
 
-conn.commit()
-conn.close()
 
-print("\nYou can now log in with:")
-print("  Username: admin")
-print("  Password: (the password you just set)")
+if __name__ == "__main__":
+    sys.exit(main())

@@ -329,6 +329,10 @@
   font-size: 0.85rem;
 }
 
+.form-error {
+  color: var(--color-error);
+}
+
 .modal-actions {
   display: flex;
   gap: 1rem;
@@ -421,8 +425,3 @@
     padding: 1.5rem;
   }
 }
-
-
-
-
-
