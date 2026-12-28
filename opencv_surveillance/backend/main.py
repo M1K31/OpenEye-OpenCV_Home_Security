@@ -239,6 +239,24 @@ async def _unsafe_path_handler(request: Request, exc: UnsafePathError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
+# The ecosystem packages are optional, and versions before 0.4.2 lack this error.
+try:
+    from ecosystem_policy import StepUpStoreError
+except ImportError:
+    pass
+else:
+    @app.exception_handler(StepUpStoreError)
+    async def _step_up_store_handler(request: Request, exc: StepUpStoreError):
+        """Say how to recover when the second-factor file cannot be used."""
+        from backend.core.ecosystem_hub_bridge import get_step_up_auth
+
+        logger.error("%s: %s", exc, get_step_up_auth().store_path)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": f"{exc}. Restore the file named in the log from a backup, or move it away to enroll again."},
+        )
+
+
 # Performance monitoring middleware
 app.add_middleware(
     PerformanceMonitoringMiddleware,
