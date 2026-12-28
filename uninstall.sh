@@ -111,7 +111,7 @@ if $KEEP_DATA; then
     if [ -d "$APP_DIR" ]; then
         while IFS= read -r entry; do
             case "$(basename "$entry")" in
-                recordings|faces|data|logs|models|.env) continue ;;
+                recordings|faces|data|logs|models|backups|.env) continue ;;
                 surveillance.db|surveillance.db-shm|surveillance.db-wal) continue ;;
                 *) run "rm -rf \"$entry\"" ;;
             esac
@@ -148,7 +148,7 @@ echo "  ✓ build + caches cleared"
 # 4. User data — the database, config secret, and media.
 echo -e "${BLUE}[4/5] Handling user data...${NC}"
 if $KEEP_DATA; then
-    echo "  • Kept: surveillance.db, .env, recordings/, faces/, data/"
+    echo "  • Kept: surveillance.db, .env, recordings/, faces/, data/, backups/"
 else
     run "rm -f \"$OPENCV_DIR/surveillance.db\" \"$OPENCV_DIR/surveillance.db-shm\" \"$OPENCV_DIR/surveillance.db-wal\""
     run "rm -f \"$OPENCV_DIR/.env\""

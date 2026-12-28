@@ -12,8 +12,8 @@
 # fix was committed and appeared to do nothing — including three NameError
 # crashes on live routes. This script is that missing step.
 #
-# Data is never touched. recordings/, faces/, logs/, models/, surveillance.db and
-# .env live in the install and are deliberately excluded below; a sync must never
+# Data is never touched. recordings/, faces/, logs/, models/, backups/,
+# surveillance.db, runtime.json and .env live in the install and are deliberately excluded below; a sync must never
 # cost someone their footage or their configuration.
 #
 # Usage:
@@ -75,6 +75,8 @@ EXCLUDES=(
     --exclude "/logs/"
     --exclude "/models/"
     --exclude "/data/"
+    --exclude "/backups/"
+    --exclude "/runtime.json"
 
     # --- developer and test material: never copied in ---
     --exclude "/tests/"
@@ -180,7 +182,7 @@ rsync -a --delete-after "${EXCLUDES[@]}" "$SRC/" "$APP_DIR/"
 for rel in "${PURGE_PATHS[@]}"; do
     target="$APP_DIR/$rel"
     case "$rel" in
-        recordings|faces|logs|models|data|.env|surveillance.db*|"")
+        recordings|faces|logs|models|data|backups|runtime.json|.env|surveillance.db*|"")
             echo "refusing to purge protected path: $rel" >&2; continue ;;
     esac
     [ -e "$target" ] && rm -rf "$target" && echo "  removed $rel"
