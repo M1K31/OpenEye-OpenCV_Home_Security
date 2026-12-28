@@ -79,12 +79,16 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
 
   // The last values the server confirmed; null until loaded.
   const savedSettings = useRef(null);
+  const onScreen = useRef(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // Load settings
   useEffect(() => {
+    onScreen.current = true;
     loadSettings();
     // Leaving without saving puts the interface back as it was saved.
     return () => {
+      onScreen.current = false;
       if (savedSettings.current) applyUiSettings(savedSettings.current);
     };
   }, []);
@@ -95,6 +99,8 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
   }, [settings]);
 
   const loadSettings = async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const response = await apiClient.get('/settings');
       savedSettings.current = response.data;
@@ -103,7 +109,7 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
       setLoading(false);
     } catch (error) {
       logger.error('Error loading settings:', error);
-      setMessage({ type: 'error', text: 'Failed to load settings' });
+      setLoadFailed(true);
       setLoading(false);
     }
   };
@@ -208,6 +214,8 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
       // Skip path validation for now - just save
       await apiClient.patch('/settings', settings);
       savedSettings.current = settings;
+      // Leaving during the save had put the old values back.
+      if (!onScreen.current) applyUiSettings(settings);
       setMessage({ type: 'success', text: 'Settings saved successfully! Restart server for changes to take effect.' });
       setSaving(false);
     } catch (error) {
@@ -353,6 +361,17 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
       <div style={styles.loading}>
         <div style={styles.spinner}>⏳</div>
         <p>Loading settings...</p>
+      </div>
+    );
+  }
+
+  // Not the form: it would hold defaults, and saving them would replace the
+  // stored settings, folder paths included.
+  if (loadFailed) {
+    return (
+      <div style={styles.loading} role="alert">
+        <p>Could not load the settings.</p>
+        <button type="button" className="btn btn-primary" onClick={loadSettings}>Try Again</button>
       </div>
     );
   }
