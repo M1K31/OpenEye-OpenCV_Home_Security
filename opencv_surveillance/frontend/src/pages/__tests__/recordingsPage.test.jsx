@@ -115,6 +115,35 @@ describe('recordings, which have a recording_id instead of an id', () => {
   });
 });
 
+describe('selection', () => {
+  it('deletes a snapshot by its own id, not by the recording it belongs to', async () => {
+    events = [page([{ ...event(1), recording_id: 42 }]), page([])];
+    apiClient.delete.mockResolvedValue({});
+    await openSnapshots();
+    await deleteAll(1);
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledTimes(1));
+    expect(apiClient.delete).toHaveBeenCalledWith('/motion-events/1');
+  });
+
+  it('is cleared when the tab or a filter changes', async () => {
+    recordings = [{ recording_id: 1, camera_id: 'cam' }];
+    events = [page([event(1)])];
+    render(<MemoryRouter><ConfirmProvider><RecordingsPage /></ConfirmProvider></MemoryRouter>);
+    await selected(0);
+    fireEvent.click(screen.getByRole('switch'));
+    await selected(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Snapshots/ }));
+    await selected(0);
+    expect(screen.queryByRole('button', { name: /Delete Selected/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('switch'));
+    await selected(1);
+    fireEvent.change(screen.getByPlaceholderText('Enter person name...'), { target: { value: 'Sam' } });
+    await selected(0);
+  });
+});
+
 describe('scrolling', () => {
   it('ignores an answer for filters that are no longer chosen', async () => {
     let answerLate;

@@ -69,8 +69,9 @@ const LazyVideo = ({ src, recordingId, style }) => {
   );
 };
 
-// The recordings API returns recording_id, not id. Snapshots have an id.
-const rowId = (item) => item.recording_id || item.id;
+// The recordings API returns recording_id, not id. A snapshot is a motion event:
+// its own id is id, and it may also name the recording it belongs to.
+const recordingRowId = (recording) => recording.recording_id ?? recording.id;
 
 const RecordingsPage = () => {
   const navigate = useNavigate();
@@ -112,6 +113,11 @@ const RecordingsPage = () => {
   // Load data only for active tab when filters change
   useEffect(() => {
     setHasMore(true);
+
+    // Recordings and snapshots share id numbers, and a selected row may no longer
+    // be shown: never carry a selection over to another list.
+    setSelectedItems([]);
+    setSelectAll(false);
 
     // Only load data for the currently active tab
     if (activeTab === 'videos') {
@@ -342,7 +348,7 @@ const RecordingsPage = () => {
     
     try {
       await apiClient.delete(`/recordings/${recordingId}`);
-      setRecordings(prev => prev.filter(item => rowId(item) !== recordingId));
+      setRecordings(prev => prev.filter(item => recordingRowId(item) !== recordingId));
       loadRecordings(true);
     } catch (err) {
       logger.error('Error deleting recording:', err);
@@ -376,8 +382,9 @@ const RecordingsPage = () => {
       setSelectedItems([]);
       setSelectAll(false);
     } else {
-      const items = activeTab === 'videos' ? recordings : snapshots;
-      setSelectedItems(items.map(rowId));
+      setSelectedItems(activeTab === 'videos'
+        ? recordings.map(recordingRowId)
+        : snapshots.map(snapshot => snapshot.id));
       setSelectAll(true);
     }
   };
@@ -409,12 +416,11 @@ const RecordingsPage = () => {
       // Take the deleted rows out first, so they are gone even if the reload
       // fails. Returns the loader promise so callers can serialize reloads
       // across retries.
-      const remaining = (prev) => prev.filter(item => !deletedIds.has(rowId(item)));
       if (activeTab === 'videos') {
-        setRecordings(remaining);
+        setRecordings(prev => prev.filter(item => !deletedIds.has(recordingRowId(item))));
         return loadRecordings(true);
       }
-      setSnapshots(remaining);
+      setSnapshots(prev => prev.filter(item => !deletedIds.has(item.id)));
       return loadSnapshots(true);
     };
 
@@ -727,7 +733,7 @@ const RecordingsPage = () => {
                 </div>
               ) : (
                 displayedRecordings.map((recording) => {
-                  const recordingId = rowId(recording);
+                  const recordingId = recordingRowId(recording);
                   return (
                   <div key={recordingId} style={styles.recordingCard}>
                     <div style={styles.recordingHeader}>
