@@ -41,6 +41,8 @@ def main(argv=None) -> int:
 
         user = recovery.choose_account(users, args.username)
         print(f"Account:  {user.username} ({user.role})")
+        if not user.is_active:
+            print("It is switched off. A new password also switches it on.")
         password = getpass.getpass("New password: ")
         if password != getpass.getpass("Confirm password: "):
             raise recovery.RecoveryError("The passwords do not match.")
