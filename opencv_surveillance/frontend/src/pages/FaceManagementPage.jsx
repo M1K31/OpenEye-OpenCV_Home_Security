@@ -1,6 +1,6 @@
 // Copyright (c) 2025 Mikel Smart
 // This file is part of OpenEye-OpenCV_Home_Security
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import apiClient from '../api/apiClient';
 import HelpButton from '../components/HelpButton';
@@ -9,6 +9,7 @@ import { HELP_CONTENT } from '../utils/helpContent';
 import { logger } from '../utils/logger';
 import './FaceManagementPage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 // Lazy load sub-pages for tab content
 const FaceClusteringPage = lazy(() => import('./FaceClusteringPage'));
@@ -23,12 +24,14 @@ const TABS = [
 
 const FaceManagementPage = ({ embedded = false }) => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'profiles');
   const [people, setPeople] = useState([]);
   const [statistics, setStatistics] = useState({});
   const [settings, setSettings] = useState(null); // Start with null to show loading state
   const [newPersonName, setNewPersonName] = useState('');
+  const nameInputRef = useRef(null);
   const [selectedPerson, setSelectedPerson] = useState(null);
   const [uploadFiles, setUploadFiles] = useState([]);
   const [isTraining, setIsTraining] = useState(false);
@@ -144,11 +147,19 @@ const FaceManagementPage = ({ embedded = false }) => {
   };
 
   const handleMergeChoice = async (choice) => {
+    // The pressed button goes away with this dialog. Move focus to a control
+    // that stays, so the next dialog has somewhere to return it to.
+    nameInputRef.current?.focus();
     setShowMergeDialog(false);
     if (choice === 'merge') {
       await addPerson({ preventDefault: () => {} }, true, false);
     } else if (choice === 'overwrite') {
-      if (window.confirm(`Are you sure you want to delete all existing photos for ${newPersonName}? This cannot be undone.`)) {
+      if (await confirm({
+        title: 'Replace existing photos?',
+        message: `Are you sure you want to delete all existing photos for ${newPersonName}? This cannot be undone.`,
+        confirmText: 'Delete & Replace',
+        variant: 'danger',
+      })) {
         await addPerson({ preventDefault: () => {} }, false, true);
       }
     } else {
@@ -158,7 +169,12 @@ const FaceManagementPage = ({ embedded = false }) => {
   };
 
   const deletePerson = async (personName) => {
-    if (!window.confirm(`Delete ${personName} and all their photos?`)) {
+    if (!(await confirm({
+      title: 'Delete person?',
+      message: `Delete ${personName} and all their photos? This cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
 
@@ -575,6 +591,7 @@ const FaceManagementPage = ({ embedded = false }) => {
         <h2>Add New Person</h2>
         <form onSubmit={addPerson} className="add-person-form">
           <input
+            ref={nameInputRef}
             type="text"
             placeholder="Person's name"
             value={newPersonName}

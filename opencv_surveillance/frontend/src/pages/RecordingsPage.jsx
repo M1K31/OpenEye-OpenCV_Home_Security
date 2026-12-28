@@ -1,9 +1,10 @@
 // Copyright (c) 2025 Mikel Smart
 // This file is part of OpenEye-OpenCV_Home_Security
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { activateOnKey } from '../utils/a11y';
 import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
+import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { Button, TextField, Switch } from '../components/universal';
 
@@ -68,8 +69,13 @@ const LazyVideo = ({ src, recordingId, style }) => {
   );
 };
 
+// The recordings API returns recording_id, not id. A snapshot is a motion event:
+// its own id is id, and it may also name the recording it belongs to.
+const recordingRowId = (recording) => recording.recording_id ?? recording.id;
+
 const RecordingsPage = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [recordings, setRecordings] = useState([]);
   const [snapshots, setSnapshots] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -86,7 +92,9 @@ const RecordingsPage = () => {
   const [endDate, setEndDate] = useState('');
   
   // Infinite scroll state (replacing pagination)
-  const [currentPage, setCurrentPage] = useState(1);
+  const lastPageRef = useRef(1); // last page that loaded; a ref, so no loader reads an old value
+  const viewRef = useRef(0); // changes with the tab and the filters
+  const loadRef = useRef(0); // newest load; an older one that answers late is ignored
   const [itemsPerPage] = useState(20);
   const [totalItems, setTotalItems] = useState(0);
   const [hasMore, setHasMore] = useState(true);
@@ -105,9 +113,13 @@ const RecordingsPage = () => {
 
   // Load data only for active tab when filters change
   useEffect(() => {
-    // Reset page when filters change
-    setCurrentPage(1);
+    viewRef.current += 1;
     setHasMore(true);
+
+    // Recordings and snapshots share id numbers, and a selected row may no longer
+    // be shown: never carry a selection over to another list.
+    setSelectedItems([]);
+    setSelectAll(false);
 
     // Only load data for the currently active tab
     if (activeTab === 'videos') {
@@ -123,7 +135,7 @@ const RecordingsPage = () => {
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !loading && !loadingMore) {
+        if (entries[0].isIntersecting && hasMore && !loading && !loadingMore && !error) {
           loadMoreItems();
         }
       },
@@ -139,18 +151,17 @@ const RecordingsPage = () => {
         observer.unobserve(observerTarget.current);
       }
     };
-  }, [hasMore, loading, loadingMore, activeTab]);
+  }, [hasMore, loading, loadingMore, activeTab, error]);
   
-  const loadMoreItems = useCallback(() => {
+  const loadMoreItems = () => {
     if (!hasMore || loadingMore) return;
-    
-    setCurrentPage(prev => prev + 1);
+
     if (activeTab === 'videos') {
       loadRecordings(false);
     } else {
       loadSnapshots(false);
     }
-  }, [hasMore, loadingMore, activeTab]);
+  };
 
   const loadCameras = async () => {
     try {
@@ -164,6 +175,9 @@ const RecordingsPage = () => {
   };
 
   const loadRecordings = async (reset = false) => {
+    // Only a reset replaces what is loading. Scrolling never runs beside another load.
+    const load = ++loadRef.current;
+    const isCurrent = () => load === loadRef.current;
     try {
       if (reset) {
         setLoading(true);
@@ -171,6 +185,8 @@ const RecordingsPage = () => {
         setLoadingMore(true);
       }
       
+      const page = reset ? 1 : lastPageRef.current + 1;
+
       // Build query parameters
       const params = new URLSearchParams();
       if (filterCamera !== 'all') {
@@ -191,17 +207,19 @@ const RecordingsPage = () => {
       if (searchPersonName) {
         params.append('person_name', searchPersonName);
       }
-      params.append('page', (reset ? 1 : currentPage).toString());
+      params.append('page', page.toString());
       params.append('page_size', itemsPerPage.toString());
 
       const queryString = params.toString();
       const response = await apiClient.get(`/recordings/${queryString ? '?' + queryString : ''}`);
+      if (!isCurrent()) return;
 
       // Handle new paginated response format
       const recordingsData = response.data?.data ||
         response.data?.recordings ||  // Legacy format
         (Array.isArray(response.data) ? response.data : []);
 
+      lastPageRef.current = page;
       if (reset) {
         setRecordings(recordingsData);
       } else {
@@ -228,18 +246,21 @@ const RecordingsPage = () => {
       
       setError('');
     } catch (err) {
+      if (!isCurrent()) return;
       logger.error('Error loading recordings:', err);
       setError('Failed to load recordings');
-      if (reset) {
-        setRecordings([]);
-      }
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
   const loadSnapshots = async (reset = false) => {
+    // Only a reset replaces what is loading. Scrolling never runs beside another load.
+    const load = ++loadRef.current;
+    const isCurrent = () => load === loadRef.current;
     try {
       if (reset) {
         setLoading(true);
@@ -247,6 +268,8 @@ const RecordingsPage = () => {
         setLoadingMore(true);
       }
       
+      const page = reset ? 1 : lastPageRef.current + 1;
+
       // Build query parameters
       const params = new URLSearchParams();
       if (filterCamera !== 'all') {
@@ -268,19 +291,21 @@ const RecordingsPage = () => {
         params.append('person_name', searchPersonName);
       }
       // Use page and page_size (not skip/limit) to match backend API
-      params.append('page', (reset ? 1 : currentPage).toString());
+      params.append('page', page.toString());
       params.append('page_size', itemsPerPage.toString());
       
       const queryString = params.toString();
       
       // Load motion events (includes events with AND without face detection)
       const response = await apiClient.get(`/motion-events/${queryString ? '?' + queryString : ''}`);
+      if (!isCurrent()) return;
       // Handle wrapped response (backward compatible with v3.5.2)
       const events = response.data.events || response.data;
       const snapshotsData = Array.isArray(events) ? events : [];
       // Filter only events that have a snapshot_path
       const filtered = snapshotsData.filter(event => event.snapshot_path);
 
+      lastPageRef.current = page;
       if (reset) {
         setSnapshots(filtered);
       } else {
@@ -292,36 +317,43 @@ const RecordingsPage = () => {
       if (apiHasMore !== undefined) {
         setHasMore(apiHasMore);
       } else {
-        // Fallback: check if we got a full page worth of results
-        setHasMore(filtered.length === itemsPerPage);
+        // Fallback: check if we got a full page, counting events without a snapshot
+        setHasMore(snapshotsData.length === itemsPerPage);
       }
 
       // Set total count
       const total = response.data?.total || filtered.length;
       setTotalItems(total);
-      
-      // Check if there are more items
-      const loadedCount = reset ? filtered.length : snapshots.length + filtered.length;
-      setHasMore(loadedCount < total && filtered.length === itemsPerPage);
+
+      setError('');
     } catch (err) {
+      if (!isCurrent()) return;
       logger.error('Error loading snapshots:', err);
-      if (reset) {
-        setSnapshots([]);
-      }
+      setError('Failed to load snapshots');
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
   const deleteRecording = async (recordingId) => {
-    if (!window.confirm('Are you sure you want to delete this recording?')) {
+    if (!(await confirm({
+      title: 'Delete recording?',
+      message: 'Are you sure you want to delete this recording? This cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     
     try {
+      const view = viewRef.current;
       await apiClient.delete(`/recordings/${recordingId}`);
-      loadRecordings();
+      setRecordings(prev => prev.filter(item => recordingRowId(item) !== recordingId));
+      // Another list may be shown by now, and it is loading its own rows.
+      if (view === viewRef.current) loadRecordings(true);
     } catch (err) {
       logger.error('Error deleting recording:', err);
       alert('Failed to delete recording');
@@ -329,13 +361,21 @@ const RecordingsPage = () => {
   };
 
   const deleteSnapshot = async (eventId) => {
-    if (!window.confirm('Are you sure you want to delete this motion event snapshot?')) {
+    if (!(await confirm({
+      title: 'Delete snapshot?',
+      message: 'Are you sure you want to delete this motion event snapshot? This cannot be undone.',
+      confirmText: 'Delete',
+      variant: 'danger',
+    }))) {
       return;
     }
     
     try {
+      const view = viewRef.current;
       await apiClient.delete(`/motion-events/${eventId}`);
-      loadSnapshots();
+      setSnapshots(prev => prev.filter(item => item.id !== eventId));
+      // Another list may be shown by now, and it is loading its own rows.
+      if (view === viewRef.current) loadSnapshots(true);
     } catch (err) {
       logger.error('Error deleting snapshot:', err);
       alert('Failed to delete snapshot');
@@ -348,8 +388,9 @@ const RecordingsPage = () => {
       setSelectedItems([]);
       setSelectAll(false);
     } else {
-      const items = activeTab === 'videos' ? recordings : snapshots;
-      setSelectedItems(items.map(item => item.id));
+      setSelectedItems(activeTab === 'videos'
+        ? recordings.map(recordingRowId)
+        : snapshots.map(snapshot => snapshot.id));
       setSelectAll(true);
     }
   };
@@ -370,31 +411,67 @@ const RecordingsPage = () => {
       return;
     }
 
-    if (!window.confirm(`Are you sure you want to delete ${selectedItems.length} items?`)) {
-      return;
-    }
+    const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
+    // The dialog can retry (it stays open on partial failure, re-invoking this
+    // same callback), so the pending set is operation-local and shrinks to the
+    // still-failing ids after each attempt — a retry never resubmits an id that
+    // already deleted.
+    let pending = [...selectedItems];
 
-    try {
-      const endpoint = activeTab === 'videos' ? '/recordings/' : '/motion-events/';
-      
-      // Delete all selected items
-      await Promise.all(
-        selectedItems.map(itemId => apiClient.delete(`${endpoint}${itemId}`))
-      );
-
-      // Reload data and clear selection
+    const reloadList = (deletedIds) => {
+      // Take the deleted rows out first, so they are gone even if the reload
+      // fails. Returns the loader promise so callers can serialize reloads
+      // across retries.
       if (activeTab === 'videos') {
-        loadRecordings(true);
-      } else {
-        loadSnapshots(true);
+        setRecordings(prev => prev.filter(item => !deletedIds.has(recordingRowId(item))));
+        return loadRecordings(true);
       }
-      setSelectedItems([]);
-      setSelectAll(false);
-      alert(`Successfully deleted ${selectedItems.length} items`);
-    } catch (err) {
-      logger.error('Error batch deleting:', err);
-      alert('Failed to delete some items');
-    }
+      setSnapshots(prev => prev.filter(item => !deletedIds.has(item.id)));
+      return loadSnapshots(true);
+    };
+
+    await confirm({
+      title: `Delete ${pending.length} item${pending.length === 1 ? '' : 's'}?`,
+      message: 'This cannot be undone.',
+      confirmText: 'Delete',
+      busyText: 'Deleting…',
+      variant: 'danger',
+      onConfirm: async () => {
+        // Delete each item independently and report a partial failure rather
+        // than aborting the whole batch on the first rejection.
+        const batch = pending;
+        const results = await Promise.allSettled(
+          batch.map((itemId) => apiClient.delete(`${endpoint}${itemId}`))
+        );
+        // Already gone counts as deleted: the answer to an earlier attempt may
+        // have been lost, and retrying could then never succeed.
+        const failedIds = batch.filter((_, i) => (
+          results[i].status === 'rejected' && results[i].reason?.response?.status !== 404
+        ));
+        const deleted = batch.length - failedIds.length;
+
+        // Reconcile the UI with what actually happened BEFORE possibly
+        // reporting a failure: drop the deleted rows, narrow the pending set to
+        // the still-failing ids, and keep only those selected — so a retry
+        // never re-submits an item that already deleted. Await the reload so a
+        // retry's reload can't be overtaken by this slower one and restore a
+        // deleted row.
+        if (deleted > 0) {
+          await reloadList(new Set(batch.filter((id) => !failedIds.includes(id))));
+        }
+        setSelectAll(false);
+        setSelectedItems(failedIds);
+        pending = failedIds;
+
+        if (failedIds.length > 0) {
+          logger.error('Batch delete: %d of %d failed', failedIds.length, batch.length);
+          throw new Error(
+            `${deleted}/${batch.length} deleted — ${failedIds.length} could not be removed. ` +
+            'Close this and try the remaining items again.'
+          );
+        }
+      },
+    });
   };
 
   const batchExportZip = async () => {
@@ -437,16 +514,6 @@ const RecordingsPage = () => {
     setEndDate('');
     setFilterCamera('all');
     setSearchPersonName('');
-    setCurrentPage(1);
-  };
-
-  // Pagination handlers
-  const totalPages = Math.ceil(totalItems / itemsPerPage);
-  
-  const goToPage = (page) => {
-    if (page >= 1 && page <= totalPages) {
-      setCurrentPage(page);
-    }
   };
 
   const formatFileSize = (bytes) => {
@@ -564,10 +631,7 @@ const RecordingsPage = () => {
           <input
             type="date"
             value={startDate}
-            onChange={(e) => {
-              setStartDate(e.target.value);
-              setCurrentPage(1); // Reset to page 1 when filter changes
-            }}
+            onChange={(e) => setStartDate(e.target.value)}
             className="form-input"
             placeholder="Start Date"
           />
@@ -575,10 +639,7 @@ const RecordingsPage = () => {
           <input
             type="date"
             value={endDate}
-            onChange={(e) => {
-              setEndDate(e.target.value);
-              setCurrentPage(1);
-            }}
+            onChange={(e) => setEndDate(e.target.value)}
             className="form-input"
             placeholder="End Date"
           />
@@ -651,9 +712,21 @@ const RecordingsPage = () => {
 
       {loading ? (
         <div style={styles.loading}>Loading...</div>
-      ) : error ? (
-        <div style={styles.error}>{error}</div>
       ) : (
+        <>
+        {error && (
+          <div style={styles.error} role="alert">
+            <p>{error}</p>
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => (activeTab === 'videos' ? loadRecordings(true) : loadSnapshots(true))}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+        {(!error || (activeTab === 'videos' ? recordings : snapshots).length > 0) && (
         <div style={styles.content}>
           {activeTab === 'videos' ? (
             <div style={styles.recordingsGrid}>
@@ -666,8 +739,7 @@ const RecordingsPage = () => {
                 </div>
               ) : (
                 displayedRecordings.map((recording) => {
-                  // API returns recording_id, not id
-                  const recordingId = recording.recording_id || recording.id;
+                  const recordingId = recordingRowId(recording);
                   return (
                   <div key={recordingId} style={styles.recordingCard}>
                     <div style={styles.recordingHeader}>
@@ -815,6 +887,8 @@ const RecordingsPage = () => {
             </div>
           )}
         </div>
+        )}
+        </>
       )}
 
       {/* Image Modal */}

@@ -19,9 +19,11 @@ import { logger } from '../utils/logger';
 import ThemeSelectorPage from './ThemeSelectorPage';
 import './UserProfilePage.css';
 import { describeApiError } from '../utils/apiError';
+import { useConfirm } from '../context/ConfirmContext';
 
 const UserProfilePage = () => {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [user, setUser] = useState(null);
   const [preferences, setPreferences] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -622,7 +624,12 @@ const UserProfilePage = () => {
             <button 
               className="btn btn-danger"
               onClick={async () => {
-                if (window.confirm('This will log you out of all devices. Continue?')) {
+                if (await confirm({
+                  title: 'Log out of all devices?',
+                  message: 'This will revoke every active session. You will be logged out everywhere, including here.',
+                  confirmText: 'Log out everywhere',
+                  variant: 'danger',
+                })) {
                   try {
                     await apiClient.post('/token/revoke-all');
                     showMessage('All sessions revoked. You will be logged out.');

@@ -16,9 +16,11 @@ import React, { useState, useEffect } from 'react';
 import { logger } from '../utils/logger';
 import apiClient from '../api/apiClient';
 import { Button, Switch } from '../components/universal';
+import { useConfirm } from '../context/ConfirmContext';
 import './PerformanceDashboard.css';
 
 function PerformanceDashboard() {
+  const confirm = useConfirm();
   const [summary, setSummary] = useState(null);
   const [slowEndpoints, setSlowEndpoints] = useState({});
   const [allMetrics, setAllMetrics] = useState({});
@@ -66,7 +68,12 @@ function PerformanceDashboard() {
   };
 
   const handleReset = async () => {
-    if (!window.confirm('Are you sure you want to reset all performance metrics? This cannot be undone.')) {
+    if (!(await confirm({
+      title: 'Reset performance metrics?',
+      message: 'Are you sure you want to reset all performance metrics? This cannot be undone.',
+      confirmText: 'Reset',
+      variant: 'danger',
+    }))) {
       return;
     }
 
