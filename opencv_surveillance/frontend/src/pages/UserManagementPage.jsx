@@ -12,7 +12,7 @@
  * - Link face profiles
  * - Manage camera permissions
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/apiClient';
 import { logger } from '../utils/logger';
@@ -29,6 +29,9 @@ const UserManagementPage = () => {
   const [error, setError] = useState(null);
   // Shown inside the open dialog; the page's own banner is behind it.
   const [formError, setFormError] = useState(null);
+  // A dialog stays open while it submits, so its answer has somewhere to go.
+  const [submitting, setSubmitting] = useState(false);
+  const latestLoad = useRef(0);
   const [currentUser, setCurrentUser] = useState(null);
   
   // Modal states
@@ -69,10 +72,13 @@ const UserManagementPage = () => {
   // `loading` covers the first load only, so a change to one user does not
   // replace the whole page with the spinner.
   const loadUsers = async () => {
+    const thisLoad = ++latestLoad.current;
     try {
       const response = await apiClient.get('/users/', {
         params: { page: 1, page_size: 100, include_inactive: true }
       });
+      // A slower, older answer must not replace a newer one.
+      if (thisLoad !== latestLoad.current) return;
       setUsers(response.data.users || []);
       setError(null);
     } catch (err) {
@@ -94,7 +100,9 @@ const UserManagementPage = () => {
   
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError(null);
+    setSubmitting(true);
     try {
       await apiClient.post('/users/', formData);
       setShowCreateModal(false);
@@ -102,12 +110,16 @@ const UserManagementPage = () => {
       loadUsers();
     } catch (err) {
       setFormError('Failed to create user: ' + (describeApiError(err)));
+    } finally {
+      setSubmitting(false);
     }
   };
   
   const handleUpdateUser = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError(null);
+    setSubmitting(true);
     try {
       await apiClient.put(`/users/${selectedUser.id}`, {
         username: formData.username,
@@ -120,6 +132,8 @@ const UserManagementPage = () => {
       loadUsers();
     } catch (err) {
       setFormError('Failed to update user: ' + (describeApiError(err)));
+    } finally {
+      setSubmitting(false);
     }
   };
   
@@ -190,6 +204,7 @@ const UserManagementPage = () => {
   };
 
   const closeModals = () => {
+    if (submitting) return;
     setShowCreateModal(false);
     setShowEditModal(false);
     resetForm();
@@ -403,11 +418,11 @@ const UserManagementPage = () => {
               </div>
               {formError && <p role="alert" className="form-error">{formError}</p>}
               <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" onClick={closeModals}>
+                <button type="button" className="btn btn-secondary" onClick={closeModals} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Create User
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? 'Creating…' : 'Create User'}
                 </button>
               </div>
             </form>
@@ -464,11 +479,11 @@ const UserManagementPage = () => {
               </div>
               {formError && <p role="alert" className="form-error">{formError}</p>}
               <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" onClick={closeModals}>
+                <button type="button" className="btn btn-secondary" onClick={closeModals} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Save Changes
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
             </form>

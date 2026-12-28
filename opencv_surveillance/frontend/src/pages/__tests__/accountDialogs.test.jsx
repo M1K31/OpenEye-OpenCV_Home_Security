@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Smart Industries LLC (Mikel Smart)
 // This file is part of OpenEye-OpenCV_Home_Security
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import apiClient from '../../api/apiClient';
@@ -63,13 +63,30 @@ describe('profile security', () => {
     expect(screen.getByText('/system?tab=2fa')).toBeInTheDocument();
   });
 
-  it('keeps the page on screen while a save reloads it', async () => {
+  it('keeps the page, and what is typed, while a save reloads the account', async () => {
     show(<UserProfilePage />);
     const save = await screen.findByRole('button', { name: 'Save Profile' });
-    apiClient.get.mockImplementation(() => new Promise(() => {}));
+    let answer;
+    apiClient.get.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
     fireEvent.click(save);
     await waitFor(() => expect(apiClient.get).toHaveBeenLastCalledWith('/users/me'));
     expect(screen.queryByText('Loading profile...')).toBeNull();
+    const name = screen.getByPlaceholderText('Your display name');
+    fireEvent.change(name, { target: { value: 'typed since' } });
+    await act(async () => answer({ data: { ...me, display_name: 'saved' } }));
+    expect(name).toHaveValue('typed since');
+  });
+
+  it('waits for the preferences when a failed load is tried again', async () => {
+    const answers = apiClient.get.getMockImplementation();
+    apiClient.get.mockRejectedValue(new Error('offline'));
+    show(<UserProfilePage />);
+    const retry = await screen.findByRole('button', { name: 'Try Again' });
+    apiClient.get.mockImplementation((url) => (
+      url.endsWith('/preferences') ? new Promise(() => {}) : answers(url)));
+    fireEvent.click(retry);
+    await act(async () => {});
+    expect(screen.getByText('Loading profile...')).toBeInTheDocument();
   });
 });
 
@@ -83,6 +100,34 @@ describe('user dialogs', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Username already registered');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('stays open until a submission is answered', async () => {
+    let fail;
+    apiClient.post.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    show(<UserManagementPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add User' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.submit(dialog.querySelector('form'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await act(async () => fail(refused(400, 'Username already registered')));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Username already registered');
+  });
+
+  it('ignores an older list that arrives after a newer one', async () => {
+    const answers = [];
+    show(<UserManagementPage />);
+    const roles = await screen.findAllByRole('combobox');
+    apiClient.patch.mockResolvedValue({ data: {} });
+    apiClient.get.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    const list = (role) => ({ data: { users: [me, { ...me, id: 2, username: 'second', role }] } });
+    fireEvent.change(roles[0], { target: { value: 'user' } });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.change(roles[0], { target: { value: 'viewer' } });
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1](list('viewer')));
+    await act(async () => answers[0](list('user')));
+    expect(screen.getByRole('combobox')).toHaveValue('viewer');
   });
 });
 

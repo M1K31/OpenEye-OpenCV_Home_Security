@@ -68,7 +68,8 @@ function describeValidationItem(item) {
   const path = Array.isArray(item.loc)
     ? item.loc.filter(part => part !== 'body' && part !== 'query').join('.')
     : '';
-  const reason = item.msg || item.type || 'is not valid';
+  // Pydantic puts "Value error, " in front of the messages we write ourselves.
+  const reason = (item.msg || item.type || 'is not valid').replace(/^Value error, /, '');
 
   let received = '';
   const isSecret = /password|secret|token|code/i.test(path);

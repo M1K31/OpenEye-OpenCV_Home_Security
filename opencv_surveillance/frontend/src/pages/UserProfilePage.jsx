@@ -89,9 +89,19 @@ const UserProfilePage = () => {
     loadCameras();
   }, []);
   
-  // `loading` covers the first load only. Setting it again after a save would
-  // replace the whole page with the spinner and lose the scroll position.
+  // After a save only the displayed account is read again. The page stays up and
+  // the forms are left alone, so nothing typed meanwhile is lost.
+  const refreshUser = async () => {
+    try {
+      setUser((await apiClient.get('/users/me')).data);
+    } catch (err) {
+      showMessage('Failed to refresh profile: ' + (describeApiError(err)), 'error');
+    }
+  };
+
+  // Fills every form, so the page is held back until it is done.
   const loadUserData = async () => {
+    setLoading(true);
     try {
       // Get current user
       const userResponse = await apiClient.get('/users/me');
@@ -160,7 +170,7 @@ const UserProfilePage = () => {
     try {
       await apiClient.put(`/users/${user.id}`, profileForm);
       showMessage('Profile updated successfully');
-      loadUserData();
+      refreshUser();
     } catch (err) {
       showMessage('Failed to save profile: ' + (describeApiError(err)), 'error');
     } finally {
@@ -208,7 +218,7 @@ const UserProfilePage = () => {
         await apiClient.delete(`/users/${user.id}/link-face`);
         showMessage('Face profile unlinked');
       }
-      loadUserData();
+      refreshUser();
     } catch (err) {
       showMessage('Failed to link face: ' + (describeApiError(err)), 'error');
     }
