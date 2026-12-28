@@ -35,6 +35,8 @@ const TimelineView = () => {
   // Timeline data
   const [lanes, setLanes] = useState([]);
   const [loading, setLoading] = useState(true);
+  // False until the first answer. Only then may the spinner replace the timeline.
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   // Playback state
@@ -359,6 +361,7 @@ const TimelineView = () => {
       const response = await apiClient.get('/timeline/view', { params });
 
       setLanes(response.data.lanes || []);
+      setHasLoaded(true);
       // Reset event index when new data loads
       setCurrentEventIndex(-1);
     } catch (err) {
@@ -825,7 +828,7 @@ const TimelineView = () => {
             Retry
           </Button>
         </div>
-      ) : loading ? (
+      ) : !hasLoaded ? (
         <div className="timeline-loading">
           <div className="spinner"></div>
           <p>Loading timeline...</p>
@@ -1125,7 +1128,7 @@ const TimelineView = () => {
       </div>
 
       {/* Camera Lanes - Now below media viewer */}
-      {!error && !loading && (
+      {!error && hasLoaded && (
         <div className="camera-section">
           <h2 className="section-title">Camera Events</h2>
           <div className="camera-lanes">

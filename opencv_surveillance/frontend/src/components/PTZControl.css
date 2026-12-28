@@ -370,7 +370,6 @@
 
 .ptz-add-preset-btn:hover {
   background: var(--primary-hover);
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
 
@@ -528,7 +527,6 @@
 
 .ptz-add-pattern-btn:hover {
   background: var(--primary-hover);
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
 

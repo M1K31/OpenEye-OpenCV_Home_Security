@@ -472,7 +472,7 @@ const HardwareDetectionPage = () => {
 
       {/* Tab Content */}
       <div className="tab-content">
-        {isLoading ? (
+        {isLoading && !(hardwareInfo && tierInfo && optimalConfig) ? (
           <div className="loading-container">
             <LoadingSkeleton variant="card" height={200} count={3} />
           </div>

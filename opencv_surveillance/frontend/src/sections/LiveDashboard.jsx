@@ -918,7 +918,7 @@ const LiveDashboard = () => {
           <aside className="event-timeline">
             <h3 className="timeline-title">Recent Events</h3>
             <div className="timeline-list">
-              {eventsLoading ? (
+              {eventsLoading && events.length === 0 ? (
                 <SkeletonEventTimeline count={5} />
               ) : !Array.isArray(events) || events.length === 0 ? (
                 <div className="timeline-empty">

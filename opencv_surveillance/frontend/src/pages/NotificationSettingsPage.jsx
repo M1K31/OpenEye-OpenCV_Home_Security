@@ -44,8 +44,9 @@ const NotificationSettingsPage = () => {
   }, []);
 
   const loadData = async () => {
+    // `loading` starts true and covers the first load only, so a reload after a
+    // change does not blank the page.
     try {
-      setLoading(true);
       setError(null);
 
       const [providersData, templatesData] = await Promise.all([

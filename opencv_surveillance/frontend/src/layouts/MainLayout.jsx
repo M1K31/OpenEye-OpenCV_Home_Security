@@ -6,6 +6,7 @@ import { Outlet, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import KeyboardShortcuts from '../components/KeyboardShortcuts';
 import EcosystemPolicyBanner from '../components/EcosystemPolicyBanner';
+import SystemStatus from '../components/SystemStatus';
 import wsService from '../services/WebSocketService';
 import apiClient, { getToken } from '../api/apiClient';
 import { applyUiSettings } from '../utils/uiSettings';
@@ -80,7 +81,7 @@ const MainLayout = ({ onLogout }) => {
           <h1 className="app-title">OpenEye</h1>
         </div>
         <div className="header-right">
-          <span className="system-status">All Systems Nominal</span>
+          <SystemStatus />
           <div className="user-menu-container">
             <button 
               className="user-menu-button" 

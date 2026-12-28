@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saving a notification provider failed, and then the whole page did, when `NOTIFICATION_ENCRYPTION_KEY` was not set. The key is now derived from `SECRET_KEY`, and a provider that can't be read is listed with the reason.
 - Camera overlay settings were stored but never read: the video ignored them and the dialog showed defaults again. They now apply at once, survive a restart and read back as saved.
 - The Person list was always empty when creating an automation or reassigning a face group, so neither could be completed.
+- Buttons and cards flickered with the pointer near their lower edge, because hovering moved them up and out from under it. Hover no longer moves anything.
+- Timeline, notification, two-factor, hardware, backup and recent-event views no longer blank out while they refresh.
+- `/settings`, `/recordings`, `/reset-password` and mistyped addresses opened an empty page. Known ones redirect and the rest show Page Not Found. "View Recordings" on an event works again.
+- The header said "All Systems Nominal" whatever the state. It now reports the server's health check.
 - The storage path check tested a folder relative to the working directory instead of the data root.
 
 ### Security

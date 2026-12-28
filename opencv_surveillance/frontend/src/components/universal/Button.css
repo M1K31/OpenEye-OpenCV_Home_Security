@@ -67,7 +67,6 @@
 .hig-button--primary:hover:not(:disabled) {
   background-color: var(--accent-hover, #0051D5);
   box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,0.15));
-  transform: translateY(-1px);
 }
 
 .hig-button--primary:active:not(:disabled) {
@@ -118,7 +117,6 @@
 .hig-button--destructive:hover:not(:disabled) {
   background-color: #D73027;
   box-shadow: var(--shadow-md, 0 4px 12px rgba(255,59,48,0.3));
-  transform: translateY(-1px);
 }
 
 .hig-button--destructive:active:not(:disabled) {

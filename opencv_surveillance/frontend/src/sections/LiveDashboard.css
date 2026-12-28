@@ -65,7 +65,6 @@ html.aquasecurity-theme .status-icon {
 
 .timeline-toggle:hover {
   background: var(--bg-hover);
-  transform: translateY(-1px);
 }
 
 /* ===================
@@ -187,7 +186,6 @@ html.aquasecurity-theme .status-icon {
 }
 
 .camera-card:hover {
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px var(--shadow);
 }
 
@@ -774,7 +772,6 @@ html.aquasecurity-theme .snapshot-modal-info strong {
 
 .snapshot-modal-button:hover {
   background: var(--bg-hover);
-  transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 

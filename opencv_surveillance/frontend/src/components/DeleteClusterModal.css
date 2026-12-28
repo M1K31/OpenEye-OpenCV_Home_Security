@@ -206,7 +206,6 @@
 
 .button-primary:hover {
   opacity: 0.9;
-  transform: translateY(-1px);
 }
 
 .button-danger {
@@ -216,7 +215,6 @@
 
 .button-danger:hover {
   background-color: #c82333;
-  transform: translateY(-1px);
 }
 
 /* Animations */
