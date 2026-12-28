@@ -26,6 +26,10 @@ venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8200
 
 - **Auto-start service:** macOS launchd (`com.smartindustries.openeye`) / Linux
   systemd — opt in with `OPENEYE_INSTALL_SERVICE=1`.
+- **Network cameras on macOS:** the service runs as "OpenEye". Click **Allow** when
+  macOS asks to let it find devices on local networks. If a camera works elsewhere but
+  OpenEye logs `No route to host`, turn on OpenEye under System Settings > Privacy &
+  Security > Local Network. If OpenEye is not listed there, run the installer again.
 - **Uninstall:** `./scripts/install-local.sh` writes an uninstall path; remove the
   launchd agent / systemd unit and the project venv. See
   [docs/UNINSTALL_GUIDE.md](docs/UNINSTALL_GUIDE.md).
