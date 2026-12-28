@@ -3,6 +3,7 @@
 #   - the surveillance.db database (admin account + configured cameras)
 #   - the .env file (JWT secret, so existing sessions/tokens stay valid)
 #   - all media: recordings/, faces/, data/snapshots, data/thumbnails
+#   - saved backups: backups/
 #
 # Removes only the service, the Python venv, the frontend build, and caches, so a
 # later ./opencv_surveillance/scripts/install-local.sh restores your system with
