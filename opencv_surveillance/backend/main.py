@@ -251,10 +251,10 @@ else:
         from backend.core.ecosystem_hub_bridge import get_step_up_auth
 
         logger.error("%s: %s", exc, get_step_up_auth().store_path)
-        return JSONResponse(
-            status_code=503,
-            content={"detail": f"{exc}. Restore the file named in the log from a backup, or move it away to enroll again."},
-        )
+        hint = "Try again. If it keeps happening, check the file named in the log."
+        if "damaged" in str(exc):  # a locked or unreadable file still holds good credentials
+            hint = "Restore the file named in the log from a backup, or move it away to enroll again."
+        return JSONResponse(status_code=503, content={"detail": f"{exc}. {hint}"})
 
 
 # Performance monitoring middleware
