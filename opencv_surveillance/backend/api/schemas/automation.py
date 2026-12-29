@@ -130,6 +130,14 @@ class AutomationRuleUpdate(BaseModel):
     actions: Optional[List[ActionSchema]] = Field(None, min_items=1)
     cooldown_seconds: Optional[int] = Field(None, ge=0)
 
+    @field_validator('name', 'person_name', 'enabled', 'actions', 'cooldown_seconds')
+    @classmethod
+    def refuse_blank(cls, value):
+        """These may be left out of an update, but not cleared."""
+        if value is None:
+            raise ValueError("may be left out, but not empty")
+        return value
+
 
 class AutomationRuleResponse(AutomationRuleBase):
     """Schema for automation rule responses"""

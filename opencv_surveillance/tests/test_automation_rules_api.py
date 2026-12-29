@@ -48,8 +48,19 @@ def test_a_rule_can_be_edited_and_switched_off(client, user_auth_headers, rule):
     assert toggled.json()["enabled"] is False
 
 
+def test_an_update_cannot_blank_a_required_field(client, user_auth_headers, rule):
+    url = f"/api/automations/{rule['id']}"
+    for field in ("name", "person_name", "enabled", "actions", "cooldown_seconds"):
+        answer = client.put(url, json={field: None}, headers=user_auth_headers)
+        assert answer.status_code == 422, field
+    cleared = client.put(url, json={"conditions": None}, headers=user_auth_headers)
+    assert cleared.status_code == 200 and cleared.json()["conditions"] is None
+
+
 @pytest.fixture
 def new_york(monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("this system cannot change its time zone for a test")
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     yield
@@ -62,3 +73,6 @@ def test_hours_and_weekdays_are_local(new_york):
     evening = {"time_range": {"start": "20:00", "end": "21:00"}, "days_of_week": [0]}
     assert evaluate_rule_conditions(evening, detected_at=detected)
     assert not evaluate_rule_conditions({"days_of_week": [1]}, detected_at=detected)
+    overnight = {"time_range": {"start": "20:00", "end": "06:00"}}
+    assert evaluate_rule_conditions(overnight, detected_at=detected)
+    assert not evaluate_rule_conditions(overnight, detected_at=datetime(2026, 12, 29, 17, 0))
