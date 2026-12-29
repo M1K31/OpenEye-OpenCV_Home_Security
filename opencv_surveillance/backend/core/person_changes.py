@@ -236,7 +236,8 @@ def delete_person(db, name: str) -> Optional[Removed]:
 
     # Files go last: a database error leaves the person whole, and a folder that
     # cannot be removed is still listed, so deleting them again finishes it.
+    # Snapshots before that folder, because only this call knows which they were.
+    removed.snapshots = sum(1 for s in snapshots if remove_snapshot_file(s))
     if not get_face_manager().delete_person(name):
         raise OSError(f"The photos of '{name}' could not be deleted. Try again.")
-    removed.snapshots = sum(1 for s in snapshots if remove_snapshot_file(s))
     return removed

@@ -185,6 +185,19 @@ class TestDeletingAPerson:
         db_session.rollback()
         assert api.people() == {"Ana": 2}
 
+    def test_photos_that_cannot_be_deleted_do_not_strand_snapshots(
+            self, client, admin_auth_headers, api, db_session, monkeypatch):
+        add_cluster(db_session, "Ana", 2)
+        manager = face_recognition.get_face_manager()
+        with monkeypatch.context() as broken:
+            broken.setattr(manager, "delete_person", lambda name: False)
+            response = client.delete("/api/faces/people/Ana", headers=admin_auth_headers)
+        assert response.status_code == 500 and "Try again" in response.text
+        assert snapshots() == 0
+
+        assert client.delete("/api/faces/people/Ana", headers=admin_auth_headers).status_code == 200
+        assert api.people() == {}
+
 
 class TestDeletingACluster:
     def delete(self, api, cluster_id, **options):
