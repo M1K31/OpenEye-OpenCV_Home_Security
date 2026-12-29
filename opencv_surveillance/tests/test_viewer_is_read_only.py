@@ -2,9 +2,11 @@
 # This file is part of OpenEye-OpenCV_Home_Security
 """A viewer may look, and manage their own account. Nothing else."""
 import re
+from contextlib import nullcontext
 
 import pytest
 from fastapi.routing import APIRoute
+from starlette.websockets import WebSocketDisconnect
 
 from backend.core import auth
 from backend.main import app
@@ -86,3 +88,19 @@ def test_notification_providers_belong_to_their_owner(client, auth_headers, admi
     assert client.put(url, json={"enabled": False}, headers=auth_headers).status_code == 404
     assert client.delete(url, headers=auth_headers).status_code == 404
     assert client.post(f"{url}/test", json={"recipient": "x"}, headers=auth_headers).status_code == 404
+
+
+@pytest.mark.parametrize("role,code", [("viewer", 1008), ("user", 1011)])
+def test_two_way_audio_needs_more_than_a_viewer(
+        client, db_session, auth_headers, test_user, monkeypatch, role, code):
+    """It plays sound through the camera. A user gets as far as the missing audio packages."""
+    monkeypatch.setattr("backend.database.utils.get_db_context", lambda: nullcontext(db_session))
+    monkeypatch.setattr("backend.api.routes.two_way_audio.AUDIO_AVAILABLE", False)
+    test_user.role = role
+    db_session.commit()
+    token = auth_headers["Authorization"].split()[1]
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with client.websocket_connect(f"/api/audio/ws/1?token={token}") as socket:
+            socket.receive_json()
+            socket.receive_json()
+    assert closed.value.code == code
