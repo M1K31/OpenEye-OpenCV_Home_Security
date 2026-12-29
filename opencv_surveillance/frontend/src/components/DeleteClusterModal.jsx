@@ -74,9 +74,7 @@ const DeleteClusterModal = ({ cluster, onConfirm, onCancel }) => {
                   <div className="deletion-explanation safe">
                     <p><strong>✓ Soft Delete</strong></p>
                     <p>The cluster will be deleted, but its {cluster.face_count} face detection events will remain.</p>
-                    <p>{cluster.is_identified
-                      ? 'They keep the names they have.'
-                      : 'They become "Unknown" faces and can be clustered again later.'}</p>
+                    <p>Faces you named keep their names. The rest become "Unknown" and can be clustered again later.</p>
                   </div>
                 )}
               </div>

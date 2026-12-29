@@ -686,7 +686,7 @@ const FaceManagementPage = ({ embedded = false }) => {
                     <button type="submit" className="btn btn-primary btn-sm" disabled={loading || !renaming.to.trim()}>
                       Save
                     </button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRenaming(null)}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRenaming(null)} disabled={loading}>
                       Cancel
                     </button>
                   </form>

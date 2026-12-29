@@ -191,6 +191,7 @@ class BulkFaceReviewResponse(BaseModel):
     success: bool
     message: str
     faces_confirmed: int = 0
+    confirmed_face_ids: List[int] = Field(default_factory=list, description="The faces that were confirmed")
     faces_rejected: int = 0
     faces_reassigned: int = 0
     new_cluster_id: Optional[int] = Field(None, description="New cluster ID if faces were moved to unknown")

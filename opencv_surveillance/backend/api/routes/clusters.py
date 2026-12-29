@@ -95,6 +95,28 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
     return None, group_id, _settle(db, cluster_id), ""
 
 
+def _confirm(db: Session, cluster_id: int, face_ids: list) -> list:
+    """
+    Record that somebody confirmed these faces. Returns the ids it applied to.
+
+    Only faces still in the cluster: one moved out since it was read must not
+    carry the confirmation into a group nobody checked it against.
+    """
+    now = datetime.utcnow()
+    still_here = [FaceDetectionEvent.id.in_(face_ids),
+                  FaceDetectionEvent.cluster_id == cluster_id]
+    updated = db.query(FaceDetectionEvent).filter(*still_here).update(
+        {"confirmed_at": now}, synchronize_session=False)
+    if not updated:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="These faces were moved out of the cluster. Reload it and try again.")
+    confirmed = [id_ for (id_,) in db.query(FaceDetectionEvent.id).filter(*still_here)]
+    db.commit()
+    return confirmed
+
+
 @router.post("/cluster", response_model=ClusteringResponse)
 def cluster_unknown_faces(
     request: ClusteringRequest,
@@ -881,8 +903,7 @@ def review_face(
             )
 
         if request.action == "confirm":
-            face.confirmed_at = datetime.utcnow()
-            db.commit()
+            _confirm(db, cluster_id, [face_id])
             logger.info(f"Face {face_id} confirmed in cluster {cluster_id}")
             return FaceReviewResponse(
                 success=True,
@@ -969,14 +990,15 @@ def bulk_review_faces(
         noun = "face" if count == 1 else "faces"
 
         if request.action == "confirm":
-            for face in faces:
-                face.confirmed_at = datetime.utcnow()
-            db.commit()
+            confirmed = _confirm(db, cluster_id, [face.id for face in faces])
+            count = len(confirmed)
+            noun = "face" if count == 1 else "faces"
             logger.info(f"Bulk confirmed {count} faces in cluster {cluster_id}")
             return BulkFaceReviewResponse(
                 success=True,
                 message=f"Confirmed {count} {noun}",
                 faces_confirmed=count,
+                confirmed_face_ids=confirmed,
                 errors=errors
             )
 

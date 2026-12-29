@@ -8,9 +8,12 @@ of encodings and a name in automations. Each action used to change some of those
 and the rest went on describing somebody who had been renamed or removed.
 """
 
+from datetime import datetime
+
 import numpy as np
 import pytest
 
+from backend.api.routes import clusters
 from backend.core import face_recognition, person_reassignment
 from backend.core.face_clustering import FaceClusteringService
 from backend.core.gallery import images_in, uploaded_dir
@@ -115,6 +118,24 @@ class TestRenaming:
     def test_a_placeholder_is_not_a_name(self, api, ana, new):
         self.rename(api, "Ana", new, expect=400)
 
+    def test_a_folder_that_differs_only_in_case_is_not_replaced(self, api, db_session):
+        """macOS and Windows would move O'Brien into o'brien."""
+        for name in ("o'brien", "OBrien"):
+            uploaded_dir(name).mkdir(parents=True)
+        self.rename(api, "OBrien", "O'Brien", expect=400)
+        assert set(api.people()) == {"o'brien", "OBrien"}
+
+    def test_punctuation_can_be_added(self, api, db_session):
+        uploaded_dir("OBrien").mkdir(parents=True)
+        self.rename(api, "OBrien", "O'Brien")
+        assert set(api.people()) == {"O'Brien"}
+
+    def test_every_unknown_face_cannot_become_one_person(self, api, db_session):
+        add_faces(db_session, 2, name="Unknown")
+        person_reassignment.rebuild_gallery("Unknown", db_session, dry_run=False)
+        self.rename(api, "Unknown", "Ana", expect=400)
+        assert names(db_session) == ["Unknown"] * 2
+
 
 class TestDeletingAPerson:
     def test_nothing_is_left_of_them(self, delete_person, db_session):
@@ -152,6 +173,17 @@ class TestDeletingAPerson:
 
         ben = db_session.query(Face).one()
         assert (ben.person_name, ben.cluster_id) == ("Ben", None)
+
+    def test_a_failure_keeps_their_photos(self, client, admin_auth_headers, api, db_session, monkeypatch):
+        add_cluster(db_session, "Ana", 2)
+
+        def fail(*_):
+            raise RuntimeError("database is locked")
+        monkeypatch.setattr(person_reassignment, "settle_clusters", fail)
+
+        assert client.delete("/api/faces/people/Ana", headers=admin_auth_headers).status_code == 500
+        db_session.rollback()
+        assert api.people() == {"Ana": 2}
 
 
 class TestDeletingACluster:
@@ -233,6 +265,27 @@ class TestMerging:
         self.merge(api, first, second, name="Ana")
         assert api.people() == {"Ana": 2}
 
+    @pytest.mark.parametrize("action", ["merge", "name"])
+    def test_a_group_called_unknown_does_not_bring_every_unknown_face(self, api, db_session, action):
+        group, _ = add_cluster(db_session, "Unknown", 2)
+        add_faces(db_session, 3, name="Unknown")
+        person_reassignment.rebuild_gallery("Unknown", db_session, dry_run=False)
+        if action == "merge":
+            ana, _ = add_cluster(db_session, "Ana", 1)
+            self.merge(api, group, ana)
+        else:
+            FaceClusteringService().assign_name_to_cluster(db_session, group, "Ana")
+        assert names(db_session).count("Unknown") == 3
+        assert api.people()["Ana"] == names(db_session).count("Ana")
+
+    def test_faces_outside_the_groups_are_linked_to_the_person(self, api, db_session):
+        first, _ = add_cluster(db_session, "unknown1", 1)
+        second, _ = add_cluster(db_session, "unknown2", 1)
+        add_faces(db_session, 1, name="unknown2")
+        self.merge(api, first, second, name="Ana")
+        db_session.expire_all()
+        assert {f.person_id for f in db_session.query(Face)} == {person(db_session, "Ana").id}
+
 
 class TestConfirming:
     def shown(self, api, cluster_id):
@@ -252,6 +305,32 @@ class TestConfirming:
         api.call("POST", f"/clusters/{cluster_id}/faces/{ids[0]}/review", action="confirm")
         api.call("POST", f"/clusters/{cluster_id}/faces/bulk-review", action="confirm", face_ids=ids[1:3])
         assert self.shown(api, cluster_id) == set(ids[:3])
+
+    def test_only_faces_still_in_the_group_are_confirmed(self, api, group):
+        cluster_id, ids = group
+        response = api.call("POST", f"/clusters/{cluster_id}/faces/bulk-review",
+                            action="confirm", face_ids=[ids[0], 9999]).json()
+        assert (response["faces_confirmed"], response["confirmed_face_ids"]) == (1, [ids[0]])
+
+    @pytest.mark.parametrize("url,bulk", [
+        ("{id}/review", False), ("bulk-review", True)])
+    def test_a_face_moved_meanwhile_is_not_confirmed(self, api, group, db_session, monkeypatch, url, bulk):
+        cluster_id, ids = group
+
+        class MovesItFirst:
+            @staticmethod
+            def utcnow():
+                db_session.query(Face).filter(Face.id == ids[0]).update({"cluster_id": None})
+                db_session.commit()
+                return datetime(2026, 1, 1)
+        monkeypatch.setattr(clusters, "datetime", MovesItFirst)
+
+        body = {"face_ids": ids[:1]} if bulk else {}
+        response = api.call("POST", f"/clusters/{cluster_id}/faces/{url.format(id=ids[0])}",
+                            action="confirm", **body)
+        db_session.expire_all()
+        assert response.status_code == 409
+        assert db_session.get(Face, ids[0]).confirmed_at is None
 
     def test_moving_a_face_out_undoes_it(self, api, group, db_session):
         cluster_id, ids = group

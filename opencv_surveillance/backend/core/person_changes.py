@@ -126,6 +126,10 @@ def rename_person(db, old_name: str, new_name: str) -> str:
 
     if not person_dir(old_name).is_dir():
         raise FileNotFoundError(old_name)
+    if old_name == "Unknown":
+        raise NameNotAllowed(
+            "'Unknown' is every face nobody has recognised, not one person. "
+            "Move the detections that are theirs instead.")
 
     name = clean_person_name(new_name)
     if not name:
@@ -135,9 +139,10 @@ def rename_person(db, old_name: str, new_name: str) -> str:
     if _is_unnamed(name):
         raise NameNotAllowed(f"'{name}' is used for people nobody has named yet")
 
-    # Resolving to the old name means only the case or punctuation changed.
-    existing = resolve_person_name(db, new_name)
-    if name in known_names(db) or existing not in (name, old_name):
+    # Without the old name, so that only its case or punctuation can change.
+    others = [known for known in known_names(db) if known != old_name]
+    existing = resolve_person_name(db, new_name, others)
+    if existing in others:
         raise NameNotAllowed(
             f"Person '{existing}' already exists. Merge them from Face Clustering "
             f"or move the detections instead.")
@@ -187,9 +192,10 @@ def delete_person(db, name: str) -> Optional[Removed]:
     None when they have no gallery. Automations are left for the user to review.
     """
     from backend.core.face_recognition import get_face_manager
+    from backend.core.gallery import person_dir
     from backend.database import models
 
-    if not get_face_manager().delete_person(name):
+    if not person_dir(name).is_dir():
         return None
 
     person = db.query(models.Person).filter(models.Person.name == name).first()
@@ -228,5 +234,9 @@ def delete_person(db, name: str) -> Optional[Removed]:
     ).update({"face_profile_name": None}, synchronize_session=False)
     db.commit()
 
+    # Files go last: a database error leaves the person whole, and a folder that
+    # cannot be removed is still listed, so deleting them again finishes it.
+    if not get_face_manager().delete_person(name):
+        raise OSError(f"The photos of '{name}' could not be deleted. Try again.")
     removed.snapshots = sum(1 for s in snapshots if remove_snapshot_file(s))
     return removed

@@ -1372,8 +1372,10 @@ class FaceClusteringService:
         # Guarded: only sweep when no OTHER cluster still claims that name. If
         # two clusters share a label, renaming one must not drag the other's
         # detections along.
+        #
+        # Never "Unknown": every face nobody has recognised carries it.
         swept_count = 0
-        if previous_label and previous_label != clean_name:
+        if previous_label and previous_label not in (clean_name, "Unknown"):
             others_with_label = db.query(FaceCluster).filter(
                 FaceCluster.label == previous_label,
                 FaceCluster.id != cluster_id,
@@ -1419,7 +1421,7 @@ class FaceClusteringService:
         # corresponding subdirectories and remove the emptied subdirectories so
         # `old_gallery.rmdir()` succeeds cleanly.
         images_moved = 0
-        if previous_label and previous_label != clean_name:
+        if previous_label and previous_label not in (clean_name, "Unknown"):
             from backend.core.gallery import uploaded_dir as _uploaded_dir
             old_gallery = paths.faces_dir / previous_label
             if old_gallery.is_dir() and old_gallery.resolve() != person_path.resolve():
@@ -1477,7 +1479,7 @@ class FaceClusteringService:
         # label, and answers with the OLD name until it finishes — which is the
         # window in which someone decides the rename did not work.
         encodings_renamed = 0
-        if previous_label and previous_label != clean_name:
+        if previous_label and previous_label not in (clean_name, "Unknown"):
             try:
                 face_manager = get_face_manager()
                 if hasattr(face_manager, "rename_person"):
@@ -1596,19 +1598,23 @@ class FaceClusteringService:
         target_id = target.id
 
         # Faces can carry a placeholder's name without being in its cluster.
-        # They are the same unnamed person, unless another cluster uses the name.
+        # They are the same unnamed person, unless another cluster uses the name
+        # or it is "Unknown", which every face nobody has recognised carries.
         keep = name or next(iter(placeholders), None)
         others = {label for (label,) in db.query(FaceCluster.label).filter(
             FaceCluster.id != target_id, FaceCluster.label.in_(placeholders))}
-        strays = [p for p in placeholders if p not in others]
+        strays = [p for p in placeholders if p not in others and p != "Unknown"]
         if keep:
+            renamed = {"person_name": keep}
+            if name:
+                renamed["person_id"] = person_reassignment.confirm_person(db, name).id
             db.query(FaceDetectionEvent).filter(or_(
                 FaceDetectionEvent.person_name.in_(strays),
                 and_(FaceDetectionEvent.cluster_id == target_id,
                      or_(FaceDetectionEvent.person_name.is_(None),
                          FaceDetectionEvent.person_name == "Unknown",
                          FaceDetectionEvent.person_name.in_(placeholders))),
-            )).update({"person_name": keep}, synchronize_session=False)
+            )).update(renamed, synchronize_session=False)
 
         if name:
             # Names every face, creates the person and moves the photos.

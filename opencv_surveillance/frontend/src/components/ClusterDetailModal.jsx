@@ -185,7 +185,7 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
         Array.from(selectedFaces),
         'confirm'
       );
-      markConfirmed(Array.from(selectedFaces));
+      markConfirmed(result.confirmed_face_ids);
 
       setReviewMessage({ type: 'success', text: `Confirmed ${result.faces_confirmed} faces` });
       setSelectedFaces(new Set());

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deleting a named cluster reset its faces to Unknown. They now keep the name somebody chose.
 - Merging clusters under a new name did not rename the faces or create the person, and failed when a cluster was empty. Clusters with different names now need the name to keep.
 - Confirming a face stored nothing. Confirmed faces are marked, and stay together when clustering starts over.
+- Naming or merging a group labelled "Unknown" could give every unrecognised face, and its photos, to that person.
 - Deleting a person or photo with `..` in place of the name reached outside the faces folder. It is now refused.
 - Last login was never recorded.
 - A wrong current password was answered as an expired session, which signed the user out.
