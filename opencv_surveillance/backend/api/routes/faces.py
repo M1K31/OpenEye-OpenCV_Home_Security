@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from backend.api.schemas import face as face_schema
 from backend.api.schemas.pagination import PaginatedResponse
 from backend.core.face_recognition import get_face_manager, is_training_in_progress
-from backend.core.gallery import count_images, iter_images, uploaded_dir
+from backend.core.gallery import count_images, iter_images, person_dir, uploaded_dir
 from backend.core.paths import paths
 from backend.core.camera_manager import manager as camera_manager
 from backend.core.live_frame import get_live_frame
@@ -34,6 +34,7 @@ from backend.core.person_reassignment import (
     restore_people,
 )
 from backend.database.session import get_db
+from backend.utils.safe_paths import UnsafePathError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -322,7 +323,7 @@ def update_person(
     except FileNotFoundError:
         raise HTTPException(
             status_code=404, detail=f"Person '{person_name}' not found")
-    except NameNotAllowed as e:
+    except (NameNotAllowed, UnsafePathError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
@@ -389,6 +390,8 @@ def delete_person(
 
         return face_schema.DeleteResponse(success=True, message=message)
 
+    except UnsafePathError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
@@ -450,7 +453,7 @@ def _safe_upload_path(person_path, filename: str) -> str:
     Refuses rather than rewrites: a caller who sent "../../x.jpg" gets a 400,
     not a file quietly stored somewhere else under a name they did not pick.
     """
-    from backend.utils.safe_paths import UnsafePathError, safe_child
+    from backend.utils.safe_paths import safe_child
 
     try:
         return str(safe_child(person_path, filename, what="filename"))
@@ -729,7 +732,7 @@ def delete_person_photo(
     """
     try:
         face_manager = get_face_manager()
-        person_path = paths.faces_dir / person_name
+        person_path = person_dir(person_name)
 
         # Check if person exists
         if not os.path.exists(person_path):
@@ -760,6 +763,8 @@ def delete_person_photo(
             success=True, message=f"Photo '{filename}' deleted successfully"
         )
 
+    except UnsafePathError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:

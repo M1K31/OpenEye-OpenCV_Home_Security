@@ -20,6 +20,7 @@ import numpy as np
 import cv2
 from backend.core.paths import paths
 from backend.core.image_preprocessing import get_preprocessor
+from backend.utils.safe_paths import safe_child
 
 logger = logging.getLogger(__name__)
 
@@ -941,8 +942,11 @@ class FaceRecognitionManager:
 
         Returns:
             True if successful, False otherwise
+
+        Raises UnsafePathError when the name is not a folder of the gallery:
+        ".." exists, and deleting it would take everything beside the faces.
         """
-        person_path = self.faces_folder / person_name
+        person_path = safe_child(self.faces_folder, person_name, what="person name")
 
         if not os.path.exists(person_path):
             logger.warning(f"Person not found: {person_name}")

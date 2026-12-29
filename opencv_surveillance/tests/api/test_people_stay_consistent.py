@@ -11,11 +11,12 @@ and the rest went on describing somebody who had been renamed or removed.
 import numpy as np
 import pytest
 
-from backend.core import person_reassignment
+from backend.core import face_recognition, person_reassignment
 from backend.core.face_clustering import FaceClusteringService
 from backend.core.gallery import images_in, uploaded_dir
 from backend.core.paths import paths
 from backend.database import models
+from backend.utils.safe_paths import UnsafePathError
 from tests.api.test_people_from_a_cluster import (  # noqa: F401 (fixtures)
     add_faces, api, mixed, person, recogniser, retrained,
 )
@@ -267,3 +268,33 @@ class TestConfirming:
         held = {f.id for f in db_session.query(Face).filter(Face.cluster_id == cluster_id)}
         assert held == set(ids[:4])
         assert db_session.get(models.FaceCluster, cluster_id).face_count == 4
+
+
+class TestNamesThatAreNotFolders:
+    """".." is a folder that exists, and it holds more than the gallery."""
+
+    @pytest.fixture
+    def outside(self, tmp_path, monkeypatch):
+        gallery = tmp_path / "data" / "faces"
+        gallery.mkdir(parents=True)
+        photo = gallery.parent / "recording.jpg"
+        photo.write_bytes(b"jpg")
+        monkeypatch.setattr(paths, "faces_dir", gallery)
+        monkeypatch.setattr(face_recognition.get_face_manager(), "faces_folder", gallery)
+        return photo
+
+    @pytest.mark.parametrize("name", ["%2E%2E", "%2E%2E%5Cevil"])
+    def test_they_are_refused(self, client, admin_auth_headers, outside, name):
+        url = f"/api/faces/people/{name}"
+        codes = [response.status_code for response in (
+            client.put(url, json={"name": "Ana"}, headers=admin_auth_headers),
+            client.delete(f"{url}/photos/recording.jpg", headers=admin_auth_headers),
+            client.delete(url, headers=admin_auth_headers),
+        )]
+        assert outside.exists()
+        assert codes == [400, 400, 400]
+
+    def test_the_recogniser_refuses_them_too(self, outside):
+        with pytest.raises(UnsafePathError):
+            face_recognition.get_face_manager().delete_person("..")
+        assert outside.exists()
