@@ -15,35 +15,10 @@ import json
 import threading
 from datetime import datetime
 from backend.core.timeutil import utcnow
-import asyncio
 from backend.core.alert_manager import get_alert_manager
+from backend.core.notification_dispatch import run_from_thread
 
 from typing import List, Dict, Optional
-
-
-def _schedule_coroutine(coro) -> bool:
-    """
-    Schedule a coroutine on the app's main event loop from a camera thread.
-
-    The Recorder runs inside a per-camera worker thread with no event loop, so
-    asyncio.create_task() raised "no running event loop" and the alert coroutine
-    was never awaited (audit runtime finding). Hand it to the loop captured at
-    FastAPI startup instead. Never raises; drops the alert if the loop is gone.
-    """
-    try:
-        from backend.core.notification_dispatch import get_app_loop
-        loop = get_app_loop()
-        if loop is None or loop.is_closed() or not loop.is_running():
-            coro.close()
-            return False
-        asyncio.run_coroutine_threadsafe(coro, loop)
-        return True
-    except Exception:
-        try:
-            coro.close()
-        except Exception:
-            pass
-        return False
 
 
 class Recorder:
@@ -197,7 +172,7 @@ class Recorder:
             alert_manager = get_alert_manager()
             # Get camera_id from the calling context if available
             camera_id = getattr(self, "camera_id", "unknown")
-            _schedule_coroutine(
+            run_from_thread(
                 alert_manager.trigger_recording_alert(
                     camera_id=camera_id,
                     recording_started=True,
@@ -301,7 +276,7 @@ class Recorder:
             try:
                 alert_manager = get_alert_manager()
                 camera_id = getattr(self, "camera_id", "unknown")
-                _schedule_coroutine(
+                run_from_thread(
                     alert_manager.trigger_recording_alert(
                         camera_id=camera_id,
                         recording_started=False,
