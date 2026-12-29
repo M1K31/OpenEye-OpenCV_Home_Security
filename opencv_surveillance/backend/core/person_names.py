@@ -11,7 +11,7 @@ from a user goes through resolve_person_name.
 """
 
 import unicodedata
-from typing import Iterable, Optional
+from typing import List, Optional
 
 _KEPT_PUNCTUATION = " _-'."
 
@@ -29,7 +29,7 @@ def clean_person_name(name: Optional[str]) -> str:
     return kept.strip(" .")
 
 
-def _known_names(db) -> Iterable[str]:
+def _known_names(db) -> List[str]:
     from backend.core.paths import paths
     from backend.database.models import Person
 
@@ -55,11 +55,17 @@ def resolve_person_name(db, name: Optional[str]) -> str:
     if cleaned.lower() == "unknown":
         return "Unknown"
 
-    known = list(_known_names(db))
-    for candidate in (typed, cleaned):
+    # What creating a person stored before punctuation was kept: O'Brien is
+    # already there as "OBrien".
+    older = "".join(c for c in cleaned if c not in "'.").strip()
+
+    known = _known_names(db)
+    candidates = (typed, cleaned, older)
+    for candidate in candidates:
         if candidate in known:
             return candidate
-    for existing in known:
-        if existing.casefold() in (typed.casefold(), cleaned.casefold()):
-            return existing
+    for candidate in candidates:
+        for existing in known:
+            if existing.casefold() == candidate.casefold():
+                return existing
     return cleaned

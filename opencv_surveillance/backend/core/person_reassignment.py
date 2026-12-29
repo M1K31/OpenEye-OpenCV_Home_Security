@@ -570,7 +570,8 @@ def find_lost_people(db) -> List[dict]:
         if _is_unnamed(stored):
             logger.warning("Detections named %r cannot be given a profile", name)
             continue
-        if count_images(stored):
+        # Faces under another spelling of a listed person are not in their profile.
+        if stored == name and count_images(stored):
             continue
         sources = (_resolve_snapshot_path(s) for s in named[name])
         photos = sum(1 for source in sources if source and Path(source).exists())

@@ -280,6 +280,19 @@ class TestRestoringLostPeople:
         api.call("POST", "/faces/lost-people/restore", names=["Ana"])
         assert api.people() == {"Ana": 3}
 
+    def test_faces_under_another_spelling_join_the_person_already_listed(self, api, db_session):
+        """Created as O'Brien, stored as OBrien, then named again in a cluster."""
+        add_faces(db_session, 1, name="OBrien")
+        person_reassignment.rebuild_gallery("OBrien", db_session, dry_run=False)
+        add_faces(db_session, 2, name="O'Brien")
+
+        listed = api.call("GET", "/faces/lost-people").json()["people"]
+        assert [p["name"] for p in listed] == ["O'Brien"]
+        api.call("POST", "/faces/lost-people/restore", names=["O'Brien"])
+
+        assert api.people() == {"OBrien": 3}
+        assert api.call("GET", "/faces/lost-people").json()["people"] == []
+
     def test_a_name_that_is_not_lost_is_refused(self, api, lost):
         response = api.call("POST", "/faces/lost-people/restore", names=["Nobody"])
         assert response.status_code == 400
