@@ -38,7 +38,7 @@ router = APIRouter(prefix="/clusters", tags=["face-clustering"])
 logger = logging.getLogger(__name__)
 
 
-_ALREADY_MOVED = "These faces were moved out of the cluster. Reload it and try again."
+_ALREADY_MOVED = "Some of these faces were moved out of the cluster. Reload it and try again."
 
 
 def _settle(db: Session, cluster_id: int) -> bool:
@@ -97,7 +97,8 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
         FaceDetectionEvent.cluster_id == cluster_id,
     ).update({"cluster_id": group_id, "person_name": "Unknown",
               "person_id": None, "confirmed_at": None}, synchronize_session=False)
-    if not moved:
+    if moved != len(faces):
+        # The new group's count and picture describe all of them.
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_ALREADY_MOVED)
     return None, group_id, _settle(db, cluster_id), ""

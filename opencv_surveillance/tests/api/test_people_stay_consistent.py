@@ -387,6 +387,26 @@ class TestConfirming:
         db_session.expire_all()
         assert db_session.get(Face, ids[0]).confirmed_at is None
 
+    def test_a_move_is_refused_whole_if_one_face_has_already_left(
+            self, api, group, db_session, monkeypatch):
+        cluster_id, ids = group
+        original = clusters.FaceCluster
+
+        def moved_first(*args, **kwargs):
+            db_session.query(Face).filter(Face.id == ids[0]).update(
+                {"cluster_id": None}, synchronize_session=False)
+            db_session.commit()
+            return original(*args, **kwargs)
+        faces = db_session.query(Face).filter(Face.id.in_(ids[:2])).all()
+        monkeypatch.setattr(clusters, "FaceCluster", moved_first)
+        with pytest.raises(clusters.HTTPException) as refused:
+            clusters._move_out(db_session, cluster_id, faces, None, "test")
+        monkeypatch.undo()
+        db_session.expire_all()
+        assert refused.value.status_code == 409
+        assert db_session.get(Face, ids[1]).cluster_id == cluster_id
+        assert db_session.query(original).count() == 1
+
     def test_moving_a_face_out_undoes_it(self, api, group, db_session):
         cluster_id, ids = group
         for action in ("confirm", "reject"):
