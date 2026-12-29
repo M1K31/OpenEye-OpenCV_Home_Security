@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The header said "All Systems Nominal" whatever the state. It now reports the server's health check.
 - Automation rules could not be listed, saved, edited or switched on and off: every answer was a server error. Rules saved before this fix appear again, possibly as duplicates from repeated attempts.
 - Automation hours and weekdays were compared with UTC instead of local time.
+- Recording alerts were never sent: they failed on a function that no longer existed.
+- One person's alert held back the same alert for everyone else. Each person's settings now have their own time limit.
 - The storage path check tested a folder relative to the working directory instead of the data root.
 
 ### Security

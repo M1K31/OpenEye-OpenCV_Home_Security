@@ -54,19 +54,26 @@ class AlertManager:
             return None
 
     def _should_send_alert(
-        self, db: Session, throttle_key: str, min_seconds: int = 300
+        self,
+        db: Session,
+        config: alert_models.AlertConfiguration,
+        alert_key: str,
+        min_seconds: int = 300,
     ) -> bool:
         """
         Check if enough time has passed since last alert
 
         Args:
             db: Database session
-            throttle_key: Unique key for this alert type
+            config: The settings being served. Each has its own limit, so one
+                person's alert never holds back another's.
+            alert_key: Unique key for this alert type
             min_seconds: Minimum seconds between alerts
 
         Returns:
             True if alert should be sent, False if throttled
         """
+        throttle_key = f"{alert_key}_config_{config.id}"
         throttle = (
             db.query(alert_models.AlertThrottle)
             .filter(alert_models.AlertThrottle.throttle_key == throttle_key)
@@ -152,7 +159,7 @@ class AlertManager:
                 # Check throttling
                 throttle_key = f"motion_{camera_id}"
                 if not self._should_send_alert(
-                    db, throttle_key, config.min_seconds_between_alerts
+                    db, config, throttle_key, config.min_seconds_between_alerts
                 ):
                     continue
 
@@ -211,7 +218,7 @@ class AlertManager:
             for config in configs:
                 throttle_key = f"motion_no_face_{camera_id}"
                 if not self._should_send_alert(
-                    db, throttle_key, config.min_seconds_between_alerts
+                    db, config, throttle_key, config.min_seconds_between_alerts
                 ):
                     continue
 
@@ -257,8 +264,7 @@ class AlertManager:
             is_known: True if person is in database
             event_data: Additional event data
         """
-        db = self._get_db()
-        try:
+        with get_db_context() as db:
             # Determine which alert type to trigger
             if is_known:
                 event_type = "face_known"
@@ -289,7 +295,7 @@ class AlertManager:
                 # Check throttling
                 throttle_key = f"{event_type}_{person_name}_{camera_id}"
                 if not self._should_send_alert(
-                    db, throttle_key, config.min_seconds_between_alerts
+                    db, config, throttle_key, config.min_seconds_between_alerts
                 ):
                     continue
 
@@ -328,9 +334,6 @@ class AlertManager:
                 "timestamp": (event_data or {}).get("timestamp"),
             })
 
-        finally:
-            db.close()
-
     async def trigger_recording_alert(
         self,
         camera_id: str,
@@ -345,8 +348,7 @@ class AlertManager:
             recording_started: True if recording started, False if stopped
             event_data: Additional event data
         """
-        db = self._get_db()
-        try:
+        with get_db_context() as db:
             configs = (
                 db.query(alert_models.AlertConfiguration)
                 .filter(
@@ -364,7 +366,7 @@ class AlertManager:
             for config in configs:
                 throttle_key = f"{event_type}_{camera_id}"
                 if not self._should_send_alert(
-                    db, throttle_key, 60
+                    db, config, throttle_key, 60
                 ):  # 1 minute throttle
                     continue
 
@@ -380,9 +382,6 @@ class AlertManager:
                     message=message,
                     event_data=event_data,
                 )
-
-        finally:
-            db.close()
 
     async def trigger_object_detection_alert(
         self,
@@ -460,7 +459,7 @@ class AlertManager:
 
                 # Check throttling
                 if not self._should_send_alert(
-                    db, throttle_key, config.min_seconds_between_alerts
+                    db, config, throttle_key, config.min_seconds_between_alerts
                 ):
                     continue
 

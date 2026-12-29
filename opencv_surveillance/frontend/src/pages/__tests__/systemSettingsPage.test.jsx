@@ -29,6 +29,14 @@ it('offers a retry, not a form of defaults, when loading fails', async () => {
   expect(await screen.findByLabelText(/Reduce Motion/)).toBeInTheDocument();
 });
 
+it('keeps the other tabs in reach when loading fails', async () => {
+  apiClient.get.mockRejectedValue(new Error('offline'));
+  render(<ConfirmProvider><MemoryRouter><SystemSettingsPage /></MemoryRouter></ConfirmProvider>);
+  await screen.findByRole('button', { name: 'Try Again' });
+  fireEvent.click(screen.getByRole('button', { name: /2FA/ }));
+  expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+});
+
 it('applies a save that finishes after leaving the page', async () => {
   let finish;
   apiClient.patch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
