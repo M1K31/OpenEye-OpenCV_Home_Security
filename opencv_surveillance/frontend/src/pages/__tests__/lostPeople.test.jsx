@@ -31,8 +31,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-const show = () => render(
-  <MemoryRouter><ConfirmProvider><FaceManagementPage /></ConfirmProvider></MemoryRouter>);
+const show = (address = '/faces') => render(
+  <MemoryRouter initialEntries={[address]}><ConfirmProvider><FaceManagementPage /></ConfirmProvider></MemoryRouter>);
 
 it('restores only the people left ticked', async () => {
   show();
@@ -66,5 +66,27 @@ it('shows people created on another tab when coming back', async () => {
   people = [{ name: 'Cam', photo_count: 2 }];
   fireEvent.click(screen.getByRole('button', { name: /Profiles/ }));
 
+  expect(await screen.findByRole('heading', { name: 'Cam' })).toBeInTheDocument();
+});
+
+it('drops somebody already restored elsewhere, and keeps who was unticked', async () => {
+  lost = [...lost, { name: 'Cam', detections: 1, photos: 1 }];
+  show();
+  fireEvent.click(await screen.findByLabelText(/Ben/));
+  apiClient.post.mockImplementation(async () => {
+    lost = lost.filter(p => p.name !== 'Ana');
+    throw { response: { data: { detail: 'Ana is not missing' } } };
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Restore 2 people' }));
+
+  expect(await screen.findByRole('button', { name: 'Restore 1 person' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Ana is not missing');
+  expect(screen.getByLabelText(/Ben/)).not.toBeChecked();
+});
+
+it('lists people at an address naming a tab that does not exist', async () => {
+  lost = [];
+  people = [{ name: 'Cam', photo_count: 2 }];
+  show('/faces?tab=people');
   expect(await screen.findByRole('heading', { name: 'Cam' })).toBeInTheDocument();
 });

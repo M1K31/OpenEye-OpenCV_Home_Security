@@ -13,6 +13,8 @@ from a user goes through resolve_person_name.
 import unicodedata
 from typing import List, Optional
 
+from backend.utils.safe_paths import UnsafePathError, safe_component
+
 _KEPT_PUNCTUATION = " _-'."
 
 
@@ -29,11 +31,20 @@ def clean_person_name(name: Optional[str]) -> str:
     return kept.strip(" .")
 
 
+def _is_one_folder(name: str) -> bool:
+    try:
+        return bool(safe_component(name))
+    except UnsafePathError:
+        return False
+
+
 def _known_names(db) -> List[str]:
     from backend.core.paths import paths
     from backend.database.models import Person
 
-    names = {name for (name,) in db.query(Person.name).all()}
+    # A stored name becomes a folder, so one that is not a single folder name
+    # ("../archive") is never handed back for reuse.
+    names = {name for (name,) in db.query(Person.name).all() if _is_one_folder(name)}
     if paths.faces_dir.is_dir():
         names.update(entry.name for entry in paths.faces_dir.iterdir()
                      if entry.is_dir() and not entry.name.startswith("."))

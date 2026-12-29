@@ -107,6 +107,10 @@ def add_person(
         
         # If person folder exists, handle merge/overwrite options
         if os.path.exists(person_path) and os.path.isdir(person_path):
+            if not person.overwrite_if_exists:
+                # The folder can predate the record of who it belongs to.
+                confirm_person(db, clean_name)
+                db.commit()
             # Handle overwrite option
             if person.overwrite_if_exists:
                 import shutil

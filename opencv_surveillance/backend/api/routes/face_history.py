@@ -546,8 +546,8 @@ def reassign_face_detection(
                 f"Face reassigned from '{old_person_name}' to "
                 f"'{new_person_name}'. Rebuilt "
                 f"{len(result.people_affected)} gallery/galleries; retraining "
-                f"in the background."
-            ),
+                f"in the background. {result.warning}"
+            ).strip(),
             face_id=face_id,
             old_person_name=old_person_name,
             new_person_name=new_person_name,
@@ -773,6 +773,8 @@ def bulk_reassign_face_detections(
         errors = []
         if not_found_count > 0:
             errors.append(f"{not_found_count} face(s) not found")
+        if result.warning:
+            errors.append(result.warning)
 
         # _enrol_detections is deliberately NOT called here any more.
         #

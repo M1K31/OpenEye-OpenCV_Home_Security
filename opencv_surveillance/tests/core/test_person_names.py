@@ -6,6 +6,7 @@ import pytest
 
 from backend.core.paths import paths
 from backend.core.person_names import clean_person_name, resolve_person_name
+from backend.database import models
 
 
 @pytest.mark.parametrize("typed, stored", [
@@ -32,3 +33,10 @@ def test_the_exact_spelling_wins_over_the_older_one(db_session):
         (paths.faces_dir / name).mkdir(parents=True)
 
     assert resolve_person_name(db_session, "O'Brien") == "O'Brien"
+
+
+@pytest.mark.parametrize("stored", ["../archive", "..", "a/b"])
+def test_a_stored_name_that_is_not_one_folder_is_never_reused(db_session, stored):
+    db_session.add(models.Person(name=stored, origin="user"))
+    db_session.commit()
+    assert resolve_person_name(db_session, stored) != stored

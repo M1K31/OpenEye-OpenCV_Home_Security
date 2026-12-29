@@ -48,6 +48,16 @@ class ReassignmentPlan:
     gallery_after: Dict[str, int] = field(default_factory=dict)
     dry_run: bool = True
     notes: List[str] = field(default_factory=list)
+    # People whose photos could not be rewritten after their detections moved.
+    failed: List[str] = field(default_factory=list)
+
+    @property
+    def warning(self) -> str:
+        """What to tell the user about a move that was only partly finished."""
+        if not self.failed:
+            return ""
+        return (f"The photos of {', '.join(self.failed)} could not be updated. Check that "
+                "the faces folder can be written to, then move a face again to retry.")
 
     def describe(self) -> str:
         lines = [
@@ -429,6 +439,9 @@ def settle_clusters(db, cluster_ids) -> List[int]:
             continue
 
         cluster.face_count = len(faces)
+        # The picture shown may be of somebody who just left.
+        cluster.representative_snapshot_path = next(
+            (snapshot for _, snapshot in faces if snapshot), None)
         encoded = [(service.decode_face_encoding(encoding), snapshot)
                    for encoding, snapshot in faces if encoding]
         if encoded:
@@ -525,7 +538,14 @@ def reassign(db, face_ids: List[int], target_name: str,
     db.commit()
 
     for person in plan.people_affected:
-        plan.gallery_after[person] = rebuild_gallery(person, db, dry_run=False)
+        try:
+            plan.gallery_after[person] = rebuild_gallery(person, db, dry_run=False)
+        except OSError:
+            # The move is committed. Raising would report it as failed and stop
+            # the caller settling the cluster the faces left.
+            logger.exception("Could not update the photos of '%s'", person)
+            plan.gallery_after[person] = plan.gallery_before[person]
+            plan.failed.append(person)
 
     plan.dry_run = False
     logger.info("Reassigned %s detection(s) to '%s'; rebuilt %s",
@@ -535,7 +555,8 @@ def reassign(db, face_ids: List[int], target_name: str,
         # Background, because re-encoding several hundred images takes a minute
         # or two and the caller is a click. The records are already correct;
         # this only catches the recogniser up.
-        thread = threading.Thread(target=_retrain, args=(plan.people_affected,),
+        updated = [p for p in plan.people_affected if p not in plan.failed]
+        thread = threading.Thread(target=_retrain, args=(updated,),
                                   daemon=True)
         thread.start()
         plan.notes.append("retraining both sides in the background")
@@ -586,7 +607,7 @@ def find_lost_people(db) -> List[dict]:
 def restore_people(db, names: List[str]) -> List[str]:
     """Rebuild the chosen lost people from their detections, and train them."""
     from backend.core.face_clustering import AUTO_UNKNOWN_NAME
-    from backend.core.gallery import count_images
+    from backend.core.gallery import detected_dir, images_in
     from backend.core.paths import paths
     from backend.core.person_names import resolve_person_name
     from backend.database.models import FaceDetectionEvent
@@ -615,8 +636,10 @@ def restore_people(db, names: List[str]) -> List[str]:
         for folder in sorted(paths.faces_dir.iterdir()):
             if not folder.is_dir() or not AUTO_UNKNOWN_NAME.match(folder.name):
                 continue
-            before = count_images(folder.name)
-            if rebuild_gallery(folder.name, db, dry_run=False) != before:
+            # Compared by name: as many can arrive as leave.
+            before = {image.name for image in images_in(detected_dir(folder.name))}
+            rebuild_gallery(folder.name, db, dry_run=False)
+            if {image.name for image in images_in(detected_dir(folder.name))} != before:
                 retrain.append(folder.name)
 
     threading.Thread(target=_retrain, args=(retrain,), daemon=True).start()

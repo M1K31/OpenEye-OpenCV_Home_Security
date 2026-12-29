@@ -10,6 +10,7 @@ it while the request reported success.
 """
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,6 +37,13 @@ def retrained(monkeypatch):
     """Who was sent for training. Encoding itself needs dlib and real faces."""
     people = []
     monkeypatch.setattr(person_reassignment, "_retrain", people.extend)
+
+    class RunsAtOnce:
+        """In place of the background thread, so nothing is checked too early."""
+        def __init__(self, target, args=(), daemon=None):
+            self.start = lambda: target(*args)
+
+    monkeypatch.setattr(person_reassignment, "threading", SimpleNamespace(Thread=RunsAtOnce))
     return people
 
 
@@ -312,3 +320,120 @@ class TestRestoringLostPeople:
         response = client.post("/api/faces/lost-people/restore", json={"names": ["Ana"]},
                                headers=auth_headers)
         assert response.status_code == 403
+
+    def test_a_group_with_as_many_photos_as_before_is_still_retrained(
+            self, api, mixed, db_session, retrained):
+        """Two photos leave and two arrive, so the count alone says nothing changed."""
+        cluster_id, ids = mixed
+        db_session.query(models.FaceDetectionEvent).filter(
+            models.FaceDetectionEvent.id.in_(ids[:2])).update(
+                {"person_name": "Ana", "cluster_id": None}, synchronize_session=False)
+        add_faces(db_session, 2, cluster=db_session.get(models.FaceCluster, cluster_id))
+        api.call("POST", "/faces/lost-people/restore", names=["Ana"])
+
+        assert set(retrained) == {"Ana", "unknown1"}
+
+
+class TestTheRecordsAgree:
+    """A face's name, the person it is linked to and its cluster say the same thing."""
+
+    def identity(self, db, face_id):
+        face = db.get(models.FaceDetectionEvent, face_id)
+        return face.person_name, face.person_id
+
+    @pytest.fixture
+    def named(self, db_session):
+        from backend.core.face_clustering import FaceClusteringService
+
+        def make(name, count=2, encoding=None):
+            cluster = models.FaceCluster(label="unknown1", face_count=count,
+                                         representative_encoding=encoding)
+            db_session.add(cluster)
+            db_session.commit()
+            ids = add_faces(db_session, count, cluster=cluster)
+            FaceClusteringService().assign_name_to_cluster(db_session, cluster.id, name)
+            return cluster.id, ids
+        return make
+
+    def test_deleting_a_cluster_unlinks_its_faces(self, named, db_session):
+        from backend.core.face_clustering import FaceClusteringService
+
+        cluster_id, ids = named("Ana")
+        FaceClusteringService().delete_cluster(db_session, cluster_id)
+        db_session.expire_all()
+        assert self.identity(db_session, ids[0]) == ("Unknown", None)
+
+    def test_rejecting_faces_to_a_new_group_unlinks_them(self, named, api, db_session):
+        cluster_id, ids = named("Ana", 3)
+        api.move(cluster_id, ids[:1], None)
+        assert self.identity(db_session, ids[0]) == ("Unknown", None)
+
+    def test_consolidating_links_everyone_to_the_person_kept(self, named, db_session):
+        import numpy as np
+        from backend.core.face_clustering import FaceClusteringService
+
+        service = FaceClusteringService()
+        same_face = service.encode_face_encoding(np.zeros(128))
+        ids = named("Ana", 3, same_face)[1] + named("Ben", 2, same_face)[1]
+        service.consolidate_duplicate_clusters(db_session, dry_run=False)
+        db_session.expire_all()
+
+        ana = person(db_session, "Ana").id
+        assert {self.identity(db_session, i) for i in ids} == {("Ana", ana)}
+
+    def test_a_group_is_not_pictured_by_a_face_that_left(self, api, mixed, db_session):
+        cluster_id, ids = mixed
+        db_session.query(models.FaceDetectionEvent).filter(
+            models.FaceDetectionEvent.id.in_(ids[1:])).update(
+                {"snapshot_path": None}, synchronize_session=False)
+        db_session.get(models.FaceCluster, cluster_id).representative_snapshot_path = (
+            f"/data/snapshots/face_{ids[0]}.jpg")
+        db_session.commit()
+        api.move(cluster_id, ids[:1], "Ana")
+
+        assert db_session.get(
+            models.FaceCluster, cluster_id).representative_snapshot_path is None
+
+    def test_a_move_whose_photos_could_not_be_written_says_so(self, api, mixed, db_session):
+        cluster_id, ids = mixed
+        paths.faces_dir.mkdir(parents=True, exist_ok=True)
+        (paths.faces_dir / "Ana").write_text("in the way")
+        result = api.move(cluster_id, ids[:2], "Ana")
+
+        assert "photos of Ana could not be updated" in result["message"]
+        assert self.identity(db_session, ids[0])[0] == "Ana"
+        assert db_session.get(models.FaceCluster, cluster_id).face_count == 4
+
+
+class TestAnotherSpellingOfAListedPerson:
+    @pytest.fixture
+    def ana(self, db_session):
+        add_faces(db_session, 1, name="Ana")
+        person_reassignment.rebuild_gallery("Ana", db_session, dry_run=False)
+
+    def test_an_export_includes_their_faces(self, ana, api, db_session, recogniser, monkeypatch):
+        from backend.core.face_clustering import FaceClusteringService
+
+        cluster = models.FaceCluster(label="ana", face_count=2)
+        db_session.add(cluster)
+        db_session.commit()
+        add_faces(db_session, 2, name="ana", cluster=cluster)
+        stranger = add_faces(db_session, 1, name="Ben", cluster=cluster)[0]
+        trained = []
+        monkeypatch.setattr(recogniser, "train_from_cluster_export",
+                            lambda name, photos: trained.append((name, len(photos))) or {})
+        FaceClusteringService()._auto_export_and_train_cluster(db_session, cluster.id, "ana")
+        db_session.expire_all()
+
+        assert api.people() == {"Ana": 3}
+        assert trained == [("Ana", 2)]
+        names = [n for (n,) in db_session.query(models.FaceDetectionEvent.person_name)]
+        assert sorted(names) == ["Ana", "Ana", "Ana", "Ben"]
+        assert db_session.get(models.FaceDetectionEvent, stranger).person_name == "Ben"
+
+    def test_adding_them_again_confirms_the_person(self, ana, api, db_session):
+        response = api.call("POST", "/faces/people", name="ana")
+
+        assert response.status_code == 201, response.text
+        assert response.json()["name"] == "Ana"
+        assert person(db_session, "Ana").is_confirmed

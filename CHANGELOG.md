@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Faces moved out of a cluster stayed in its photos and training, and moving all of them could detach them from their new group. "Load More" skipped as many faces as had been moved.
 - A name with punctuation, such as O'Brien, could become two people. All routes now store names the same way.
 - Marking faces as Unknown created a person called Unknown.
+- A face kept its link to the old person after it was moved to a new group, its cluster was deleted, or duplicate clusters were combined.
+- A cluster could be pictured by somebody moved out of it. If photos cannot be written, moving faces now says so and finishes the rest.
 - Last login was never recorded.
 - A wrong current password was answered as an expired session, which signed the user out.
 - The reset form gives the same answer for a missing account as for one without two-factor authentication. An account that has it still gets a different answer. The form's fields tell the browser what they hold, so an unrelated saved login is less likely to be filled in.

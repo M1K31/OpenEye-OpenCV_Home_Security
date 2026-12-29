@@ -486,12 +486,16 @@ class FaceClusteringService:
             survivor = db.query(FaceCluster).filter(
                 FaceCluster.id == merge["into"]).first()
             if survivor and survivor.label:
+                from backend.database.models import Person
+                kept_person = db.query(Person.id).filter(
+                    Person.name == survivor.label).scalar()
                 # The survivor's name wins. Renaming the detections too is the
                 # point: leaving them under the absorbed cluster's name is the
                 # split this repair exists to remove.
                 db.query(FaceDetectionEvent).filter(
                     FaceDetectionEvent.cluster_id == merge["into"]
-                ).update({"person_name": survivor.label}, synchronize_session=False)
+                ).update({"person_name": survivor.label, "person_id": kept_person},
+                         synchronize_session=False)
 
             db.query(FaceCluster).filter(
                 FaceCluster.id == merge["absorbed"]).delete(synchronize_session=False)
@@ -562,9 +566,13 @@ class FaceClusteringService:
         # acquired 708 images including 205 that belong to Mikel — training one
         # identity on another person's face, which is precisely the confusion
         # the whole clustering effort exists to remove.
+        #
+        # A face under the spelling asked for is this person's too, when that
+        # spelling resolved to a person already stored under another one.
+        their_names = {person_name, clean_name}
         faces = db.query(FaceDetectionEvent).filter(
             FaceDetectionEvent.cluster_id == cluster_id,
-            FaceDetectionEvent.person_name == clean_name,
+            FaceDetectionEvent.person_name.in_(their_names),
         ).all()
 
         # Copy face snapshots to person folder
@@ -640,6 +648,7 @@ class FaceClusteringService:
             f.id for f in candidates
             if not f.person_name
             or f.person_name == "Unknown"
+            or f.person_name in their_names
             or AUTO_UNKNOWN_NAME.match(f.person_name)
         ]
         kept = len(candidates) - len(renameable)
@@ -699,6 +708,7 @@ class FaceClusteringService:
         
         if not export_result.get("success"):
             return export_result
+        person_name = export_result["person_name"]
 
         # Train the model if enabled
         # Note: This runs during background clustering, but we add timeout protection
@@ -1616,7 +1626,8 @@ class FaceClusteringService:
                 FaceDetectionEvent.cluster_id == cluster_id
             ).update({
                 "cluster_id": None,
-                "person_name": "Unknown"
+                "person_name": "Unknown",
+                "person_id": None,
             }, synchronize_session=False)
 
         # Delete cluster

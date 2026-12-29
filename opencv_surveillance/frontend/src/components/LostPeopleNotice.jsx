@@ -47,6 +47,8 @@ const LostPeopleNotice = ({ onRestored }) => {
       onRestored();
     } catch (err) {
       setError(describeApiError(err, 'Could not restore these people. Please try again.'));
+      // Refused when somebody chosen has since been restored elsewhere.
+      await load();
     } finally {
       setBusy(false);
     }

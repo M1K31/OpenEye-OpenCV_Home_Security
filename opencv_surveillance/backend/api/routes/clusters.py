@@ -60,7 +60,8 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
     """
     Move faces a user rejected out of a cluster, to a person or a new group.
 
-    Returns (person name or None, new cluster id or None, cluster deleted).
+    Returns (person name or None, new cluster id or None, cluster deleted,
+    warning for the user or "").
     """
     if reassign_to and reassign_to.strip():
         # The same path as assigning from the Detections page. It creates the
@@ -72,7 +73,7 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
         if not plan.target:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid person name")
-        return plan.target, None, _settle(db, cluster_id)
+        return plan.target, None, _settle(db, cluster_id), plan.warning
 
     group = FaceCluster(
         label=None,
@@ -88,7 +89,8 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
     for face in faces:
         face.cluster_id = group_id
         face.person_name = "Unknown"
-    return None, group_id, _settle(db, cluster_id)
+        face.person_id = None
+    return None, group_id, _settle(db, cluster_id), ""
 
 
 @router.post("/cluster", response_model=ClusteringResponse)
@@ -888,10 +890,12 @@ def review_face(
             )
 
         elif request.action == "reject":
-            person, new_cluster_id, deleted = _move_out(
+            person, new_cluster_id, deleted, warning = _move_out(
                 db, cluster_id, [face], request.reassign_to, "manual_rejection")
             message = (f"Face moved to {person}" if person
                        else "Face moved to a new unknown group")
+            if warning:
+                message = f"{message}. {warning}"
             return FaceReviewResponse(
                 success=True,
                 message=message,
@@ -972,11 +976,12 @@ def bulk_review_faces(
                 errors=errors
             )
 
-        person, new_cluster_id, deleted = _move_out(
+        person, new_cluster_id, deleted, warning = _move_out(
             db, cluster_id, faces, request.reassign_to, "manual_bulk_rejection")
         return BulkFaceReviewResponse(
             success=True,
-            message=f"Moved {count} {noun} to {person or 'a new unknown group'}",
+            message=(f"Moved {count} {noun} to {person or 'a new unknown group'}"
+                     + (f". {warning}" if warning else "")),
             faces_rejected=0 if person else count,
             faces_reassigned=count if person else 0,
             new_cluster_id=new_cluster_id,

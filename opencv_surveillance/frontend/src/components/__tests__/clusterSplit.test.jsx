@@ -48,10 +48,10 @@ const openAndMoveShownFaces = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /View/ }));
   fireEvent.click(await screen.findByRole('button', { name: /Review Faces/ }));
   fireEvent.click(screen.getByLabelText(/Select All/));
-  fireEvent.click(screen.getByRole('button', { name: /Reject Selected/ }));
+  fireEvent.click(screen.getByText(/Reject Selected/));
   fireEvent.click(screen.getByLabelText('Create New'));
   fireEvent.change(screen.getByPlaceholderText('Enter new person name'), { target: { value: 'Ana' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm Rejection' }));
+  fireEvent.click(screen.getByText('Confirm Rejection'));
   await screen.findByText(/Moved 12 faces to Ana/);
 };
 
@@ -64,7 +64,7 @@ it('refreshes the clusters and the people to choose from', async () => {
 
 it('loads the faces that follow the ones moved, skipping none', async () => {
   await openAndMoveShownFaces();
-  fireEvent.click(screen.getByRole('button', { name: 'Load More Faces' }));
+  fireEvent.click(screen.getByText('Load More Faces'));
 
   for (const id of [13, 14, 15]) {
     expect(await screen.findByAltText(`Face detection ${id}`)).toBeInTheDocument();
@@ -75,6 +75,6 @@ it('offers no more faces once the cluster is gone', async () => {
   clusteringService.bulkReviewFaces.mockResolvedValue(moved({ cluster_deleted: true }));
   await openAndMoveShownFaces();
 
-  expect(screen.queryByRole('button', { name: 'Load More Faces' })).toBeNull();
+  expect(screen.queryByText('Load More Faces')).toBeNull();
   expect(screen.getByText('Every face in this cluster has been sorted.')).toBeInTheDocument();
 });

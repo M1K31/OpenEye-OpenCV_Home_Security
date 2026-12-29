@@ -27,7 +27,8 @@ const FaceManagementPage = ({ embedded = false }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'profiles');
+  const [activeTab, setActiveTab] = useState(
+    TABS.find(tab => tab.id === searchParams.get('tab'))?.id ?? 'profiles');
   const [people, setPeople] = useState([]);
   const [statistics, setStatistics] = useState({});
   const [settings, setSettings] = useState(null); // Start with null to show loading state
