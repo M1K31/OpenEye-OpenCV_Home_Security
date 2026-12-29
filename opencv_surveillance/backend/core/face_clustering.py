@@ -1375,6 +1375,7 @@ class FaceClusteringService:
         #
         # Never "Unknown": every face nobody has recognised carries it.
         swept_count = 0
+        name_is_free = False
         if previous_label and previous_label not in (clean_name, "Unknown"):
             others_with_label = db.query(FaceCluster).filter(
                 FaceCluster.label == previous_label,
@@ -1387,6 +1388,7 @@ class FaceClusteringService:
                     previous_label, others_with_label,
                 )
             else:
+                name_is_free = True
                 # or_(IS NULL, != id) rather than just != id.
                 #
                 # In SQL, NULL != 1 evaluates to NULL, not true, so a row with no
@@ -1409,6 +1411,10 @@ class FaceClusteringService:
 
         # Move the old gallery across rather than leaving a second copy.
         #
+        # Only when no other cluster has the old name, as above. Otherwise the
+        # uploads and encodings are still theirs, and their gallery and training
+        # only give up the faces that left.
+        #
         # Only snapshots were copied above, so the images that had already been
         # exported and TRAINED under the old name stayed where they were. The old
         # folder therefore survived every rename — 701 files in one case — still
@@ -1421,7 +1427,7 @@ class FaceClusteringService:
         # corresponding subdirectories and remove the emptied subdirectories so
         # `old_gallery.rmdir()` succeeds cleanly.
         images_moved = 0
-        if previous_label and previous_label not in (clean_name, "Unknown"):
+        if name_is_free:
             from backend.core.gallery import uploaded_dir as _uploaded_dir
             old_gallery = paths.faces_dir / previous_label
             if old_gallery.is_dir() and old_gallery.resolve() != person_path.resolve():
@@ -1479,7 +1485,7 @@ class FaceClusteringService:
         # label, and answers with the OLD name until it finishes — which is the
         # window in which someone decides the rename did not work.
         encodings_renamed = 0
-        if previous_label and previous_label not in (clean_name, "Unknown"):
+        if name_is_free:
             try:
                 face_manager = get_face_manager()
                 if hasattr(face_manager, "rename_person"):
@@ -1487,6 +1493,12 @@ class FaceClusteringService:
                         previous_label, clean_name).get("encodings_renamed", 0)
             except Exception as e:
                 logger.error("Could not rename encodings: %s", e)
+
+        if previous_label and not name_is_free and previous_label not in (clean_name, "Unknown"):
+            from backend.core import person_reassignment
+            person_reassignment.rebuild_gallery(
+                previous_label, db, dry_run=False, allow_empty=True)
+            person_reassignment.retrain_later([previous_label])
 
         training_result = None
         training_required = images_copied > 0  # Training needed if images were copied

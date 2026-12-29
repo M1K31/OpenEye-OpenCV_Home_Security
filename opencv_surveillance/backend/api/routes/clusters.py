@@ -38,6 +38,9 @@ router = APIRouter(prefix="/clusters", tags=["face-clustering"])
 logger = logging.getLogger(__name__)
 
 
+_ALREADY_MOVED = "These faces were moved out of the cluster. Reload it and try again."
+
+
 def _settle(db: Session, cluster_id: int) -> bool:
     """Bring a cluster up to date after faces left it. True if it was deleted."""
     from backend.core.person_reassignment import (
@@ -87,11 +90,16 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
     db.add(group)
     db.flush()
     group_id = group.id
-    for face in faces:
-        face.cluster_id = group_id
-        face.person_name = "Unknown"
-        face.person_id = None
-        face.confirmed_at = None
+    # A query, because setting a loaded face's empty confirmed_at to None writes
+    # nothing, and would leave a confirmation that arrived after it was read.
+    moved = db.query(FaceDetectionEvent).filter(
+        FaceDetectionEvent.id.in_([face.id for face in faces]),
+        FaceDetectionEvent.cluster_id == cluster_id,
+    ).update({"cluster_id": group_id, "person_name": "Unknown",
+              "person_id": None, "confirmed_at": None}, synchronize_session=False)
+    if not moved:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_ALREADY_MOVED)
     return None, group_id, _settle(db, cluster_id), ""
 
 
@@ -111,7 +119,7 @@ def _confirm(db: Session, cluster_id: int, face_ids: list) -> list:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="These faces were moved out of the cluster. Reload it and try again.")
+            detail=_ALREADY_MOVED)
     confirmed = [id_ for (id_,) in db.query(FaceDetectionEvent.id).filter(*still_here)]
     db.commit()
     return confirmed

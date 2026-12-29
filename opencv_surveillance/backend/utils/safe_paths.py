@@ -75,7 +75,7 @@ def is_contained(candidate: Union[str, Path], allowed_dir: Union[str, Path]) -> 
 
 def safe_child(base: Union[str, Path], name: str, *, what: str = "name") -> Path:
     """
-    Resolve `name` directly inside `base`, or refuse.
+    The absolute path of `name` directly inside `base`, or refuse.
 
     The checks are all needed. `safe_component` rejects the obvious payloads
     before any filesystem call. The normalised comparison is the form CodeQL
@@ -85,7 +85,7 @@ def safe_child(base: Union[str, Path], name: str, *, what: str = "name") -> Path
     """
     safe_component(name, what=what)
 
-    root = os.path.join(os.path.normpath(base), "")
+    root = os.path.join(os.path.abspath(base), "")
     candidate = os.path.normpath(os.path.join(root, name))
 
     if not candidate.startswith(root) or not is_contained(candidate, base):

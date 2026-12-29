@@ -632,7 +632,7 @@ def restore_people(db, names: List[str]) -> List[str]:
             FaceDetectionEvent.cluster_id).distinct() if cluster_id)
         theirs.update(
             {"person_name": stored, "person_id": confirm_person(db, stored).id,
-             "cluster_id": None},
+             "cluster_id": None, "confirmed_at": None},
             synchronize_session=False)
         restored.append(stored)
     settle_clusters(db, left)

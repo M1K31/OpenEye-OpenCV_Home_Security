@@ -168,11 +168,13 @@ class TestDeletingAPerson:
         cluster_id, _ = add_cluster(db_session, "Ana", 2)
         cluster = db_session.get(models.FaceCluster, cluster_id)
         add_faces(db_session, 1, name="Ben", cluster=cluster)
+        db_session.query(Face).update({"confirmed_at": datetime(2026, 1, 1)})
+        db_session.commit()
 
         delete_person("Ana")
 
         ben = db_session.query(Face).one()
-        assert (ben.person_name, ben.cluster_id) == ("Ben", None)
+        assert (ben.person_name, ben.cluster_id, ben.confirmed_at) == ("Ben", None, None)
 
     def test_a_failure_keeps_their_photos(self, client, admin_auth_headers, api, db_session, monkeypatch):
         add_cluster(db_session, "Ana", 2)
@@ -299,6 +301,25 @@ class TestMerging:
         db_session.expire_all()
         assert {f.person_id for f in db_session.query(Face)} == {person(db_session, "Ana").id}
 
+    @pytest.mark.parametrize("action", ["merge", "name"])
+    def test_another_group_of_the_same_person_keeps_their_photos(
+            self, api, db_session, recogniser, action):
+        wrong, _ = add_cluster(db_session, "Ana", 2)
+        add_cluster(db_session, "Ana", 3)
+        ben, _ = add_cluster(db_session, "Ben", 1)
+        (uploaded_dir("Ana") / "chosen.jpg").write_bytes(b"jpeg")
+        recogniser.known_face_names[:] = ["Ana"]
+        recogniser.known_face_encodings[:] = [np.zeros(128)]
+
+        if action == "merge":
+            self.merge(api, wrong, ben, name="Ben")
+        else:
+            FaceClusteringService().assign_name_to_cluster(db_session, wrong, "Ben")
+
+        assert api.people() == {"Ana": 4, "Ben": names(db_session).count("Ben")}
+        assert (uploaded_dir("Ana") / "chosen.jpg").exists()
+        assert recogniser.known_face_names == ["Ana"]
+
 
 class TestConfirming:
     def shown(self, api, cluster_id):
@@ -343,6 +364,27 @@ class TestConfirming:
                             action="confirm", **body)
         db_session.expire_all()
         assert response.status_code == 409
+        assert db_session.get(Face, ids[0]).confirmed_at is None
+
+    @pytest.mark.parametrize("person", [None, "Ben"])
+    def test_a_confirmation_that_lands_during_a_move_is_dropped(
+            self, api, group, db_session, monkeypatch, person):
+        """Written behind the session, as another request would."""
+        cluster_id, ids = group
+        module, name = (person_reassignment, "reassign") if person else (clusters, "FaceCluster")
+        original = getattr(module, name)
+
+        def confirmed_first(*args, **kwargs):
+            db_session.query(Face).filter(Face.id == ids[0]).update(
+                {"confirmed_at": datetime(2026, 1, 1)}, synchronize_session=False)
+            return original(*args, **kwargs)
+        moving = clusters._move_out
+        faces = db_session.query(Face).filter(Face.id == ids[0]).all()
+        assert faces[0].confirmed_at is None
+        monkeypatch.setattr(module, name, confirmed_first)
+        moving(db_session, cluster_id, faces, person, "test")
+        monkeypatch.undo()
+        db_session.expire_all()
         assert db_session.get(Face, ids[0]).confirmed_at is None
 
     def test_moving_a_face_out_undoes_it(self, api, group, db_session):

@@ -207,7 +207,7 @@ def delete_person(db, name: str) -> Optional[Removed]:
     if clusters:
         db.query(models.FaceDetectionEvent).filter(
             models.FaceDetectionEvent.cluster_id.in_(clusters),
-        ).update({"cluster_id": None}, synchronize_session=False)
+        ).update({"cluster_id": None, "confirmed_at": None}, synchronize_session=False)
         removed.clusters = db.query(models.FaceCluster).filter(
             models.FaceCluster.id.in_(clusters)).delete(synchronize_session=False)
 
