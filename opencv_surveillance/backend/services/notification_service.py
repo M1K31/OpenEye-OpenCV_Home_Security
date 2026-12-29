@@ -16,6 +16,9 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
+# Mail servers expect encryption from the first byte here, and STARTTLS elsewhere.
+IMPLICIT_TLS_PORT = 465
+
 
 def _redact_url(url: str) -> str:
     """Log-safe form of a webhook URL: scheme + host only (path/query may embed tokens)."""
@@ -108,11 +111,12 @@ class NotificationService:
                 message.attach(MIMEText(html_body, "html"))
 
             # Send email
+            # Entering the block connects. Encryption is required either way, so
+            # the password is never sent in the clear.
+            implicit_tls = port == IMPLICIT_TLS_PORT
             async with aiosmtplib.SMTP(
-                hostname=host, port=port, use_tls=False
+                hostname=host, port=port, use_tls=implicit_tls, start_tls=not implicit_tls
             ) as smtp_conn:
-                await smtp_conn.connect()
-                await smtp_conn.starttls()
                 await smtp_conn.login(username, password)
                 await smtp_conn.send_message(message)
 

@@ -12,8 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from backend.core.face_recognition import get_face_manager
 from backend.core.paths import paths
-import asyncio
-from backend.core.alert_manager import get_alert_manager
+from backend.core.alert_manager import alert_from_camera
 
 
 logger = logging.getLogger(__name__)
@@ -204,27 +203,19 @@ class FaceDetector:
                     face["event_type"] = "face_detected"
                     self.detections_buffer.append(face)
 
-                    # Trigger face recognition alert
                     try:
-                        alert_manager = get_alert_manager()
-                        camera_id = getattr(self, "camera_id", "unknown")
-                        is_known = face["name"] != "Unknown"
-
-                        try:
-                            loop = asyncio.get_event_loop()
-                            if loop.is_running():
-                                asyncio.run_coroutine_threadsafe(
-                                    alert_manager.trigger_face_recognition_alert(
-                                        camera_id=camera_id,
-                                        person_name=face["name"],
-                                        confidence=face["confidence"],
-                                        is_known=is_known,
-                                        event_data=face,
-                                    ),
-                                    loop,
-                                )
-                        except RuntimeError:
-                            pass
+                        alert_from_camera(
+                            "trigger_face_recognition_alert",
+                            camera_id=getattr(self, "camera_id", "unknown"),
+                            about=face["name"],
+                            person_name=face["name"],
+                            confidence=face["confidence"],
+                            is_known=face["name"] != "Unknown",
+                            # The encoding is biometric data. Alerts are logged
+                            # and sent to webhooks, so it stays out of them.
+                            event_data={key: value for key, value in face.items()
+                                        if key != "encoding"},
+                        )
                     except Exception as e:
                         logger.error(f"Error triggering face alert: {e}")
 
@@ -247,20 +238,11 @@ class FaceDetector:
                 self.detections_buffer.append(motion_event)
 
                 try:
-                    alert_manager = get_alert_manager()
-                    camera_id = getattr(self, "camera_id", "unknown")
-                    try:
-                        loop = asyncio.get_event_loop()
-                        if loop.is_running():
-                            asyncio.run_coroutine_threadsafe(
-                                alert_manager.trigger_motion_without_face_alert(
-                                    camera_id=camera_id,
-                                    event_data=motion_event,
-                                ),
-                                loop,
-                            )
-                    except RuntimeError:
-                        pass
+                    alert_from_camera(
+                        "trigger_motion_without_face_alert",
+                        camera_id=getattr(self, "camera_id", "unknown"),
+                        event_data=motion_event,
+                    )
                 except Exception as e:
                     logger.error(f"Error triggering motion-only alert: {e}")
 
