@@ -98,7 +98,6 @@
 
 .template-card:hover {
   border-color: var(--primary-color);
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
@@ -468,7 +467,6 @@
 
 .btn-primary:hover:not(:disabled) {
   opacity: 0.9;
-  transform: translateY(-1px);
 }
 
 .btn-secondary {

@@ -122,8 +122,7 @@ const EventDetailModal = ({ event, onClose, onDelete }) => {
   };
 
   const handleViewRecordings = () => {
-    // Navigate to recordings page
-    navigate(`/recordings`);
+    navigate('/events');
     onClose();
   };
 

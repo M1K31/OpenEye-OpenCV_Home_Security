@@ -29,7 +29,7 @@ const BackupRestorePanel = () => {
   const pendingFile = useRef(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // The list stays up while it reloads; `loading` covers the first load only.
     try {
       const response = await apiClient.get('/backups');
       setBackups(response.data.backups || []);

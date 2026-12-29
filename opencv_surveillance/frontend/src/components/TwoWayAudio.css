@@ -99,7 +99,6 @@
 }
 
 .audio-button-primary:hover:not(:disabled) {
-  transform: translateY(-2px);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
 }
 
@@ -115,7 +114,6 @@
 
 .audio-button-danger:hover:not(:disabled) {
   background-color: #c82333;
-  transform: translateY(-1px);
 }
 
 .button-icon {
@@ -453,7 +451,6 @@
 }
 
 .ptt-button:hover:not(:disabled) {
-  transform: translateY(-2px);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
 }
 

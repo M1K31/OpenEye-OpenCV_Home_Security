@@ -365,7 +365,6 @@
 
 .settings-save-btn:hover {
   background: linear-gradient(135deg, var(--text-link), var(--primary-color));
-  transform: translateY(-2px);
   box-shadow: 0 6px 16px rgba(102, 126, 234, 0.4);
   border-color: var(--text-link);
 }
@@ -464,7 +463,6 @@
 .position-btn:hover {
   background: var(--bg-hover);
   border-color: var(--theme-primary);
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 

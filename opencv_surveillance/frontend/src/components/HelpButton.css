@@ -32,7 +32,6 @@ Accessibility: 44px minimum touch targets and 8pt grid spacing
 
 .question-mark-button:hover {
   background: linear-gradient(135deg, var(--theme-secondary, #764ba2), var(--theme-primary, #667eea));
-  transform: translateY(-2px);
   box-shadow: var(--shadow-md);
   border-color: rgba(255, 255, 255, 0.5);
 }

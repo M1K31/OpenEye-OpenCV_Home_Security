@@ -238,7 +238,6 @@ header h1 {
 }
 
 .person-card:hover {
-  transform: translateY(-2px);
   box-shadow: 0 4px 8px rgba(0,0,0,0.2);
 }
 
@@ -380,7 +379,6 @@ button {
 
 button:hover:not(:disabled) {
   opacity: 0.9;
-  transform: translateY(-1px);
 }
 
 button:disabled {

@@ -91,7 +91,6 @@ button:hover,
 .btn:hover {
   background-color: var(--bg-hover);
   border-color: var(--border-input);
-  transform: translateY(-1px);
   box-shadow: 0 4px 8px var(--shadow);
 }
 

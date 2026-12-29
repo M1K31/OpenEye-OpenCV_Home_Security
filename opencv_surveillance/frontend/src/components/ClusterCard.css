@@ -12,7 +12,6 @@
 }
 
 .cluster-card:hover {
-  transform: translateY(-0.25rem);
   box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
   border-color: var(--primary-color);
 }
@@ -174,7 +173,6 @@
 
 .btn-primary:hover:not(:disabled) {
   background: var(--primary-hover);
-  transform: translateY(-0.0625rem);
 }
 
 .btn-outline {

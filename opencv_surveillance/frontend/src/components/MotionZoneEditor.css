@@ -158,7 +158,6 @@
 .zone-control-btn:hover {
   background: linear-gradient(135deg, var(--button-hover-bg), var(--bg-main));
   border-color: var(--primary-color);
-  transform: translateY(-1px);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
 }
 
@@ -170,7 +169,6 @@
 
 .zone-control-btn.primary:hover {
   background: linear-gradient(135deg, rgb(118, 75, 162), rgb(102, 126, 234));
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
 }
 
@@ -182,7 +180,6 @@
 
 .zone-control-btn.danger:hover {
   background: linear-gradient(135deg, #d32f2f, var(--danger-color));
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(211, 47, 47, 0.3);
 }
 

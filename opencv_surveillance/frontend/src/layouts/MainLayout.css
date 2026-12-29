@@ -109,7 +109,6 @@ html.aquasecurity-theme .system-status {
 
 .user-menu-button:hover {
   background: var(--bg-hover);
-  transform: translateY(-1px);
 }
 
 /* User Menu Container */

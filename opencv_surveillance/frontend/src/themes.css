@@ -264,7 +264,6 @@ html.steel-theme body {
 }
 
 .steel-theme button:hover {
-  transform: translateY(-2px);
   box-shadow: 0 4px 8px rgba(0, 82, 163, 0.3);
 }
 
@@ -789,7 +788,6 @@ html.circuit-theme body {
 .circuit-theme button:hover {
   box-shadow: 0 0 20px rgba(255, 0, 255, 0.6);
   border-color: #FF00FF;
-  transform: translateY(-2px);
 }
 
 /* ===================
@@ -944,7 +942,6 @@ html.aquasecurity-theme .btn:hover,
 html.aquasecurity-theme .btn-primary:hover {
   background-color: color-mix(in srgb, var(--color-accent) 90%, #FFFFFF);
   box-shadow: 0 0 15px rgba(0, 174, 239, 0.5);
-  transform: translateY(-1px);
 }
 
 html.aquasecurity-theme .nav-item.active {
@@ -1045,7 +1042,6 @@ button:hover,
 .btn:hover {
   background-color: var(--bg-hover);
   border-color: var(--border-input);
-  transform: translateY(-1px);
   box-shadow: 0 4px 8px var(--shadow);
 }
 

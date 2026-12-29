@@ -28,8 +28,9 @@ const TwoFactorSettings = ({ embedded = false }) => {
   }, []);
 
   const fetchStatus = async () => {
+    // `loading` starts true and covers the first load only, so a reload after a
+    // change does not blank the page.
     try {
-      setLoading(true);
       const data = await twoFactorService.getStatus();
       setStatus(data);
     } catch (err) {

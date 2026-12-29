@@ -49,7 +49,6 @@
 
 .btn-primary:hover:not(:disabled) {
   background: linear-gradient(135deg, rgb(118, 75, 162), rgb(102, 126, 234));
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
 }
 
@@ -64,7 +63,6 @@
 .btn-secondary:hover:not(:disabled) {
   background: linear-gradient(135deg, var(--bg-main), var(--bg-panel));
   border-color: var(--text-link);
-  transform: translateY(-1px);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
 }
 
@@ -78,7 +76,6 @@
 
 .btn-success:hover:not(:disabled) {
   background: linear-gradient(135deg, #2e7d32, #4caf50);
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(76, 175, 80, 0.3);
 }
 
@@ -92,7 +89,6 @@
 
 .btn-danger:hover:not(:disabled) {
   background: linear-gradient(135deg, #d32f2f, var(--color-error));
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(211, 47, 47, 0.3);
 }
 
@@ -106,7 +102,6 @@
 
 .btn-warning:hover:not(:disabled) {
   background: linear-gradient(135deg, #f57c00, var(--color-warning));
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(237, 108, 2, 0.3);
 }
 
@@ -120,7 +115,6 @@
 .btn-outline:hover:not(:disabled) {
   background: var(--text-link);
   color: white;
-  transform: translateY(-1px);
   box-shadow: 0 4px 8px rgba(102, 126, 234, 0.2);
 }
 
@@ -134,7 +128,6 @@
 
 .btn-ghost:hover:not(:disabled) {
   background: rgba(102, 126, 234, 0.1);
-  transform: translateY(-1px);
 }
 
 /* Button Sizes */
@@ -396,7 +389,6 @@
 
 .card:hover {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-  transform: translateY(-2px);
 }
 
 .card-header {

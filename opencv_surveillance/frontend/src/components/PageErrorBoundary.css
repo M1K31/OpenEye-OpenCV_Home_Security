@@ -146,7 +146,6 @@ This file is part of OpenEye-OpenCV_Home_Security
 .btn-retry:hover {
   background: var(--color-primary-hover, #0056b3);
   border-color: var(--color-primary-hover, #0056b3);
-  transform: translateY(-1px);
   box-shadow: var(--shadow-sm, 0 2px 4px rgba(0, 123, 255, 0.2));
 }
 
@@ -165,7 +164,6 @@ This file is part of OpenEye-OpenCV_Home_Security
 .btn-home:hover {
   background: var(--bg-hover, #e9ecef);
   border-color: var(--border-panel, #cccccc);
-  transform: translateY(-1px);
   box-shadow: var(--shadow-sm, 0 2px 4px rgba(0, 0, 0, 0.1));
 }
 
@@ -184,7 +182,6 @@ This file is part of OpenEye-OpenCV_Home_Security
 .btn-back:hover {
   background: var(--bg-input, #f8f9fa);
   color: var(--text-primary, #1a1a1a);
-  transform: translateY(-1px);
 }
 
 .btn-back:active {

@@ -210,7 +210,6 @@ This file is part of OpenEye-OpenCV_Home_Security
 
 .btn-primary:hover:not(:disabled) {
   background-color: var(--theme-primary-dark, #0056b3);
-  transform: translateY(-2px);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
 }
 
@@ -234,7 +233,6 @@ This file is part of OpenEye-OpenCV_Home_Security
 
 .btn-test:hover:not(:disabled) {
   background-color: var(--success-dark, #1e7e34);
-  transform: translateY(-2px);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
 }
 

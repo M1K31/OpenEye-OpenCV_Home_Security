@@ -65,7 +65,6 @@ html.aquasecurity-theme .status-icon {
 
 .timeline-toggle:hover {
   background: var(--bg-hover);
-  transform: translateY(-1px);
 }
 
 /* ===================
@@ -187,7 +186,6 @@ html.aquasecurity-theme .status-icon {
 }
 
 .camera-card:hover {
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px var(--shadow);
 }
 
@@ -383,7 +381,6 @@ html.aquasecurity-theme .event-timeline {
 .timeline-item:hover {
   background: var(--bg-hover);
   border-color: var(--theme-primary);
-  transform: translateX(4px);
 }
 
 html.aquasecurity-theme .timeline-item {
@@ -454,7 +451,6 @@ html.aquasecurity-theme .timeline-item:hover {
 
 .timeline-item.clickable:hover {
   background: var(--bg-hover);
-  transform: translateX(4px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
@@ -774,7 +770,6 @@ html.aquasecurity-theme .snapshot-modal-info strong {
 
 .snapshot-modal-button:hover {
   background: var(--bg-hover);
-  transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 

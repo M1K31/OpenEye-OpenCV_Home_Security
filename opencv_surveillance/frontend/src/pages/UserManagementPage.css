@@ -68,7 +68,6 @@
 
 .user-card:hover {
   border-color: var(--primary-color, #4a9eff);
-  transform: translateY(-2px);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
 }
 
@@ -240,7 +239,6 @@
 }
 
 .btn-primary:hover {
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(74, 158, 255, 0.4);
 }
 

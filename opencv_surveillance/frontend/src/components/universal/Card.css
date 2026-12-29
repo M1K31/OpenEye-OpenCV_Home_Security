@@ -45,7 +45,6 @@
 
 .hig-card--interactive:hover {
   box-shadow: var(--shadow-md, 0 4px 16px rgba(0,0,0,0.12));
-  transform: translateY(-2px);
 }
 
 .hig-card--interactive:active {

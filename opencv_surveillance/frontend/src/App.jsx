@@ -18,6 +18,7 @@ import MainLayout from './layouts/MainLayout';
 import LoginPage from './pages/LoginPage';
 import FirstRunSetup from './pages/FirstRunSetup';
 import LiveDashboard from './sections/LiveDashboard';
+import NotFoundPage from './pages/NotFoundPage';
 
 // Lazy load all other pages for code splitting and faster initial load
 const RecordingsPage = lazy(() => import('./pages/RecordingsPage'));
@@ -158,6 +159,8 @@ function App() {
               path="/login"
               element={!token ? <LoginPage setToken={handleSetToken} /> : <Navigate to="/" />}
             />
+            {/* The reset form opens from the sign-in page. */}
+            <Route path="/reset-password" element={<Navigate to="/login" replace />} />
             {/* Protected Routes - All wrapped in MainLayout */}
             <Route
               path="/"
@@ -268,6 +271,10 @@ function App() {
               <Route path="profile" element={
                 <Navigate to="/system?tab=profile" replace />
               } />
+              <Route path="settings" element={<Navigate to="/system" replace />} />
+              <Route path="recordings" element={<Navigate to="/events" replace />} />
+              {/* Without this, any other address rendered an empty window. */}
+              <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>
           </Router>
