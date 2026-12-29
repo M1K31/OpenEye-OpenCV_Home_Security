@@ -2,6 +2,7 @@
 // This file is part of OpenEye-OpenCV_Home_Security
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { API_CONFIG } from '../config';
 
 const CHECK_EVERY_MS = 30000;
 
@@ -20,7 +21,7 @@ const SystemStatus = () => {
       let next = 'System Online';
       try {
         // Plain axios: the API client retries, which would delay bad news.
-        await axios.get('/api/health', { timeout: 10000 });
+        await axios.get(`${API_CONFIG.baseURL}/health`, { timeout: 10000 });
       } catch (err) {
         next = err.response ? 'System Unhealthy' : 'Server Unreachable';
       }
