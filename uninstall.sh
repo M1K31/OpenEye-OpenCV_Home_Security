@@ -96,6 +96,7 @@ echo -e "${BLUE}[3/5] Removing runtime + build artifacts...${NC}"
 for vdir in "$OPENCV_DIR/venv" "$OPENCV_DIR/.venv" "${OPENEYE_VENV:-$HOME/.local/share/openeye/venv}"; do
     [ -d "$vdir" ] && run "rm -rf \"$vdir\"" && echo "  ✓ venv removed ($vdir)"
 done
+[ -d "$DATA_ROOT/runtime" ] && run "rm -rf \"$DATA_ROOT/runtime\"" && echo "  ✓ service launcher removed ($DATA_ROOT/runtime)"
 # The app directory is supposed to hold only synced code, so this used to be an
 # unconditional "rm -rf $APP_DIR" that ran here in the build-artifacts step,
 # ahead of the --keep-data guard below. It is not only code. Because the runtime
