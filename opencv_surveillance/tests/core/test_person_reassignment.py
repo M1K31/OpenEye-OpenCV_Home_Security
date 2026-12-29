@@ -23,6 +23,7 @@ a preview changes nothing.
 import pytest
 
 from backend.core import person_reassignment
+from backend.database.models import FaceDetectionEvent
 
 
 class TestThePlanIsHonest:
@@ -43,7 +44,8 @@ class TestThePlanIsHonest:
             def first(self): return None
 
         class DB:
-            def query(self, *a, **k): return Query([Row(1, "unknown1")])
+            def query(self, model, *a, **k):
+                return Query([Row(1, "unknown1")] if model is FaceDetectionEvent else [])
 
         plan = person_reassignment.reassign(DB(), [1], "Mikel", dry_run=True)
 
@@ -96,11 +98,13 @@ class TestBothSidesAreRebuilt:
             def all(self): return self._rows
             def count(self): return 0
             def first(self):
-                return type('P', (), {'id': 7})()   # person already exists
+                # person already exists
+                return type('P', (), {'id': 7, 'is_confirmed': True})()
             def update(self, *a, **k): return len(self._rows)
 
         class DB:
-            def query(self, *a, **k): return Query([Row(1, "unknown1")])
+            def query(self, model, *a, **k):
+                return Query([Row(1, "unknown1")] if model is FaceDetectionEvent else [])
             def commit(self): pass
             def add(self, obj): pass
             def flush(self): pass
@@ -126,11 +130,12 @@ class TestBothSidesAreRebuilt:
             def all(self): return self._rows
             def count(self): return 0
             def first(self):
-                return type('P', (), {'id': 7})()
+                return type('P', (), {'id': 7, 'is_confirmed': True})()
             def update(self, *a, **k): return len(self._rows)
 
         class DB:
-            def query(self, *a, **k): return Query([Row(1, "Unknown")])
+            def query(self, model, *a, **k):
+                return Query([Row(1, "Unknown")] if model is FaceDetectionEvent else [])
             def commit(self): pass
             def add(self, obj): pass
             def flush(self): pass

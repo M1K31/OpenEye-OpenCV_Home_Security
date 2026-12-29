@@ -37,30 +37,58 @@ router = APIRouter(prefix="/clusters", tags=["face-clustering"])
 logger = logging.getLogger(__name__)
 
 
-def cleanup_empty_cluster(db: Session, cluster: FaceCluster) -> bool:
-    """
-    Check if a cluster has 0 faces and delete it if so.
+def _settle(db: Session, cluster_id: int) -> bool:
+    """Bring a cluster up to date after faces left it. True if it was deleted."""
+    from backend.core.person_reassignment import (
+        prune_orphaned_placeholders,
+        settle_clusters,
+    )
 
-    Args:
-        db: Database session
-        cluster: The cluster to check
-
-    Returns:
-        True if cluster was deleted, False otherwise
-    """
-    if cluster and cluster.face_count <= 0:
-        cluster_id = cluster.id
-        cluster_label = cluster.label or f"#{cluster.id}"
-        db.delete(cluster)
-        db.flush()
-        logger.info(f"Auto-deleted empty cluster {cluster_id} ({cluster_label})")
+    deleted = bool(settle_clusters(db, [cluster_id]))
+    if deleted:
         try:
-            from backend.core.person_reassignment import prune_orphaned_placeholders
             prune_orphaned_placeholders(db, dry_run=False)
         except Exception as exc:
-            logger.warning(f"Placeholder prune after deleting empty cluster {cluster_id} failed: {exc}")
-        return True
-    return False
+            # The faces have moved and are committed; the scheduled cleanup
+            # prunes again.
+            logger.warning("Placeholder prune after deleting cluster %s failed: %s",
+                           cluster_id, exc)
+    return deleted
+
+
+def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm: str):
+    """
+    Move faces a user rejected out of a cluster, to a person or a new group.
+
+    Returns (person name or None, new cluster id or None, cluster deleted).
+    """
+    if reassign_to and reassign_to.strip():
+        # The same path as assigning from the Detections page. It creates the
+        # person, their gallery and their training; relabelling the rows here
+        # created none of them.
+        from backend.core.person_reassignment import reassign
+
+        plan = reassign(db, [face.id for face in faces], reassign_to, dry_run=False)
+        if not plan.target:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid person name")
+        return plan.target, None, _settle(db, cluster_id)
+
+    group = FaceCluster(
+        label=None,
+        is_identified=False,
+        face_count=len(faces),
+        clustering_algorithm=algorithm,
+        representative_snapshot_path=faces[0].snapshot_path,
+        representative_encoding=faces[0].face_encoding,
+    )
+    db.add(group)
+    db.flush()
+    group_id = group.id
+    for face in faces:
+        face.cluster_id = group_id
+        face.person_name = "Unknown"
+    return None, group_id, _settle(db, cluster_id)
 
 
 @router.post("/cluster", response_model=ClusteringResponse)
@@ -860,105 +888,19 @@ def review_face(
             )
 
         elif request.action == "reject":
-            service = FaceClusteringService()
-            original_cluster = db.query(FaceCluster).filter(FaceCluster.id == cluster_id).first()
-
-            if request.reassign_to:
-                # Reassign to a specific person - find or create their cluster
-                target_cluster = db.query(FaceCluster).filter(
-                    FaceCluster.label == request.reassign_to,
-                    FaceCluster.is_identified == True
-                ).first()
-
-                if target_cluster:
-                    # Move face to existing cluster
-                    face.cluster_id = target_cluster.id
-                    face.person_name = request.reassign_to
-
-                    # Update cluster face counts
-                    if original_cluster:
-                        original_cluster.face_count = max(0, original_cluster.face_count - 1)
-                    target_cluster.face_count += 1
-
-                    # Auto-delete empty cluster
-                    cluster_deleted = cleanup_empty_cluster(db, original_cluster)
-
-                    db.commit()
-
-                    logger.info(f"Face {face_id} reassigned from cluster {cluster_id} to {target_cluster.id} ({request.reassign_to})")
-                    return FaceReviewResponse(
-                        success=True,
-                        message=f"Face reassigned to {request.reassign_to}" + (" (original cluster deleted)" if cluster_deleted else ""),
-                        face_id=face_id,
-                        action="reject",
-                        new_cluster_id=target_cluster.id,
-                        new_person_name=request.reassign_to
-                    )
-                else:
-                    # Create new cluster for this person
-                    new_cluster = FaceCluster(
-                        label=request.reassign_to,
-                        is_identified=True,
-                        face_count=1,
-                        clustering_algorithm="manual",
-                        representative_snapshot_path=face.snapshot_path,
-                        representative_encoding=face.face_encoding
-                    )
-                    db.add(new_cluster)
-                    db.flush()
-
-                    face.cluster_id = new_cluster.id
-                    face.person_name = request.reassign_to
-
-                    if original_cluster:
-                        original_cluster.face_count = max(0, original_cluster.face_count - 1)
-
-                    # Auto-delete empty cluster
-                    cluster_deleted = cleanup_empty_cluster(db, original_cluster)
-
-                    db.commit()
-
-                    logger.info(f"Face {face_id} moved to new cluster {new_cluster.id} for {request.reassign_to}")
-                    return FaceReviewResponse(
-                        success=True,
-                        message=f"Face reassigned to new cluster for {request.reassign_to}" + (" (original cluster deleted)" if cluster_deleted else ""),
-                        face_id=face_id,
-                        action="reject",
-                        new_cluster_id=new_cluster.id,
-                        new_person_name=request.reassign_to
-                    )
-            else:
-                # Create new unknown cluster for the rejected face
-                new_cluster = FaceCluster(
-                    label=None,
-                    is_identified=False,
-                    face_count=1,
-                    clustering_algorithm="manual_rejection",
-                    representative_snapshot_path=face.snapshot_path,
-                    representative_encoding=face.face_encoding
-                )
-                db.add(new_cluster)
-                db.flush()
-
-                face.cluster_id = new_cluster.id
-                face.person_name = "Unknown"
-
-                if original_cluster:
-                    original_cluster.face_count = max(0, original_cluster.face_count - 1)
-
-                # Auto-delete empty cluster
-                cluster_deleted = cleanup_empty_cluster(db, original_cluster)
-
-                db.commit()
-
-                logger.info(f"Face {face_id} rejected and moved to new unknown cluster {new_cluster.id}")
-                return FaceReviewResponse(
-                    success=True,
-                    message="Face rejected and moved to new unknown cluster" + (" (original cluster deleted)" if cluster_deleted else ""),
-                    face_id=face_id,
-                    action="reject",
-                    new_cluster_id=new_cluster.id
-                )
+            person, new_cluster_id, deleted = _move_out(
+                db, cluster_id, [face], request.reassign_to, "manual_rejection")
+            message = (f"Face moved to {person}" if person
+                       else "Face moved to a new unknown group")
+            return FaceReviewResponse(
+                success=True,
+                message=message,
+                face_id=face_id,
+                action="reject",
+                new_cluster_id=new_cluster_id,
+                new_person_name=person,
+                cluster_deleted=deleted,
+            )
 
     except HTTPException:
         raise
@@ -998,11 +940,7 @@ def bulk_review_faces(
                 detail=f"Cluster {cluster_id} not found"
             )
 
-        faces_confirmed = 0
-        faces_rejected = 0
-        faces_reassigned = 0
         errors = []
-        new_cluster_id = None
 
         # Get all faces to process
         faces = db.query(FaceDetectionEvent).filter(
@@ -1015,82 +953,35 @@ def bulk_review_faces(
             missing = [fid for fid in request.face_ids if fid not in found_ids]
             errors.append(f"Some faces not found in cluster: {missing}")
 
+        if not faces:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="None of the selected faces are still in this cluster"
+            )
+
+        count = len(faces)
+        noun = "face" if count == 1 else "faces"
+
         if request.action == "confirm":
-            faces_confirmed = len(faces)
             # Future: mark faces as explicitly confirmed
-            logger.info(f"Bulk confirmed {faces_confirmed} faces in cluster {cluster_id}")
+            logger.info(f"Bulk confirmed {count} faces in cluster {cluster_id}")
+            return BulkFaceReviewResponse(
+                success=True,
+                message=f"Confirmed {count} {noun}",
+                faces_confirmed=count,
+                errors=errors
+            )
 
-        elif request.action == "reject":
-            if request.reassign_to:
-                # Find target cluster for reassignment
-                target_cluster = db.query(FaceCluster).filter(
-                    FaceCluster.label == request.reassign_to,
-                    FaceCluster.is_identified == True
-                ).first()
-
-                if not target_cluster:
-                    # Create new cluster for this person
-                    first_face = faces[0] if faces else None
-                    target_cluster = FaceCluster(
-                        label=request.reassign_to,
-                        is_identified=True,
-                        face_count=0,
-                        clustering_algorithm="manual_bulk",
-                        representative_snapshot_path=first_face.snapshot_path if first_face else None,
-                        representative_encoding=first_face.face_encoding if first_face else None
-                    )
-                    db.add(target_cluster)
-                    db.flush()
-
-                new_cluster_id = target_cluster.id
-
-                for face in faces:
-                    face.cluster_id = target_cluster.id
-                    face.person_name = request.reassign_to
-                    faces_reassigned += 1
-
-                target_cluster.face_count += len(faces)
-                cluster.face_count = max(0, cluster.face_count - len(faces))
-
-                # Auto-delete empty cluster
-                cleanup_empty_cluster(db, cluster)
-
-            else:
-                # Create new unknown cluster for rejected faces
-                first_face = faces[0] if faces else None
-                new_unknown_cluster = FaceCluster(
-                    label=None,
-                    is_identified=False,
-                    face_count=len(faces),
-                    clustering_algorithm="manual_bulk_rejection",
-                    representative_snapshot_path=first_face.snapshot_path if first_face else None,
-                    representative_encoding=first_face.face_encoding if first_face else None
-                )
-                db.add(new_unknown_cluster)
-                db.flush()
-
-                new_cluster_id = new_unknown_cluster.id
-
-                for face in faces:
-                    face.cluster_id = new_unknown_cluster.id
-                    face.person_name = "Unknown"
-                    faces_rejected += 1
-
-                cluster.face_count = max(0, cluster.face_count - len(faces))
-
-                # Auto-delete empty cluster
-                cleanup_empty_cluster(db, cluster)
-
-        db.commit()
-
-        action_msg = "confirmed" if request.action == "confirm" else "rejected"
+        person, new_cluster_id, deleted = _move_out(
+            db, cluster_id, faces, request.reassign_to, "manual_bulk_rejection")
         return BulkFaceReviewResponse(
             success=True,
-            message=f"Bulk {action_msg} {len(faces)} faces",
-            faces_confirmed=faces_confirmed,
-            faces_rejected=faces_rejected,
-            faces_reassigned=faces_reassigned,
+            message=f"Moved {count} {noun} to {person or 'a new unknown group'}",
+            faces_rejected=0 if person else count,
+            faces_reassigned=count if person else 0,
             new_cluster_id=new_cluster_id,
+            new_person_name=person,
+            cluster_deleted=deleted,
             errors=errors
         )
 

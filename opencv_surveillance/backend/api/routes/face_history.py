@@ -20,6 +20,7 @@ from backend.core.performance import paginate, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from backend.api.schemas.pagination import PaginatedResponse
 # One implementation of enrolment, shared with the startup repair so the
 # two can never drift apart.
+from backend.core.person_names import resolve_person_name
 from backend.core.face_enrolment import enrol_detections as _enrol_detections
 from pydantic import BaseModel, Field
 
@@ -505,7 +506,7 @@ def reassign_face_detection(
             raise HTTPException(status_code=404, detail=f"Face detection {face_id} not found")
 
         old_person_name = face_event.person_name
-        new_person_name = request.new_person_name.strip()
+        new_person_name = resolve_person_name(db, request.new_person_name)
 
         if not new_person_name:
             raise HTTPException(status_code=400, detail="Person name cannot be empty")
@@ -707,7 +708,7 @@ def bulk_reassign_face_detections(
     - **new_person_name**: Name of the person to reassign to, or 'Unknown'
     """
     try:
-        new_person_name = request.new_person_name.strip()
+        new_person_name = resolve_person_name(db, request.new_person_name)
 
         if not new_person_name:
             raise HTTPException(status_code=400, detail="Person name cannot be empty")

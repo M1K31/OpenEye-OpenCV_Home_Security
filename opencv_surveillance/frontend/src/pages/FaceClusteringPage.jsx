@@ -528,6 +528,7 @@ const FaceClusteringPage = () => {
         <ClusterDetailModal
           clusterId={selectedClusterId}
           onClose={() => setDetailModalOpen(false)}
+          onClusterUpdated={loadData}
           onAssignName={() => {
             setDetailModalOpen(false);
             handleAssignName(selectedClusterId);

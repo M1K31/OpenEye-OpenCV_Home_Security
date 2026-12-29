@@ -175,6 +175,7 @@ class FaceReviewResponse(BaseModel):
     action: str
     new_cluster_id: Optional[int] = Field(None, description="New cluster ID if face was moved")
     new_person_name: Optional[str] = Field(None, description="New person name if reassigned")
+    cluster_deleted: bool = Field(False, description="The original cluster held nothing else and is gone")
 
 
 class BulkFaceReviewRequest(BaseModel):
@@ -192,4 +193,6 @@ class BulkFaceReviewResponse(BaseModel):
     faces_rejected: int = 0
     faces_reassigned: int = 0
     new_cluster_id: Optional[int] = Field(None, description="New cluster ID if faces were moved to unknown")
+    new_person_name: Optional[str] = Field(None, description="The person the faces were moved to, as stored")
+    cluster_deleted: bool = Field(False, description="The original cluster held nothing else and is gone")
     errors: List[str] = Field(default_factory=list, description="Any errors encountered")

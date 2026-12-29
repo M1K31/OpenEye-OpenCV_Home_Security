@@ -22,6 +22,12 @@ from backend.core.camera_manager import manager as camera_manager
 from backend.core.live_frame import get_live_frame
 from backend.core.auth import get_current_active_user, require_user, require_admin
 from backend.api.schemas import user as user_schema
+from backend.core.person_names import clean_person_name, resolve_person_name
+from backend.core.person_reassignment import (
+    confirm_person,
+    find_lost_people,
+    restore_people,
+)
 from backend.database.session import get_db
 
 router = APIRouter()
@@ -91,10 +97,7 @@ def add_person(
                 status_code=400,
                 detail="Person name cannot be empty")
 
-        # Sanitize name
-        clean_name = "".join(
-            c for c in person.name if c.isalnum() or c in (" ", "_", "-")
-        ).strip()
+        clean_name = resolve_person_name(db, person.name)
 
         if not clean_name:
             raise HTTPException(status_code=400, detail="Invalid person name")
@@ -182,17 +185,8 @@ def add_person(
         # origin='user' and a confirmation timestamp, for the same reason
         # reassignment sets them: a person created by hand is confirmed from the
         # outset, not a guess awaiting review.
-        existing_row = db.query(models.Person).filter(
-            models.Person.name == clean_name).first()
-        if existing_row is None:
-            db.add(models.Person(
-                name=clean_name,
-                origin="user",
-                confirmed_at=datetime.utcnow(),
-            ))
-            db.commit()
-            logger.info("Recorded person '%s' (created by %s)",
-                        clean_name, current_user.username)
+        confirm_person(db, clean_name)
+        db.commit()
 
         # Return person info (new person, no photos yet)
         return face_schema.Person(
@@ -206,6 +200,40 @@ def add_person(
     except Exception as e:
         logger.error(f"Error adding person: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/faces/lost-people", response_model=face_schema.LostPeople)
+def list_lost_people(
+    db: Session = Depends(get_db),
+    current_user: user_schema.User = Depends(get_current_active_user),
+):
+    """
+    People named on detections who are missing from the People page.
+
+    Changes nothing. Restoring them is a separate request that names each one.
+    """
+    return {"people": find_lost_people(db)}
+
+
+@router.post("/faces/lost-people/restore", response_model=face_schema.RestoredPeople)
+def restore_lost_people(
+    request: face_schema.RestorePeopleRequest,
+    db: Session = Depends(get_db),
+    current_user: user_schema.User = Depends(require_user),
+):
+    """
+    Rebuild the chosen people from the detections that carry their names.
+
+    **Authentication Required**: Admin or User role
+    """
+    lost = {person["name"] for person in find_lost_people(db)}
+    unexpected = sorted(set(request.names) - lost)
+    if unexpected:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Not missing, so nothing to restore: {', '.join(unexpected)}")
+
+    return {"restored": restore_people(db, sorted(set(request.names)))}
 
 
 @router.get("/faces/people/{person_name}", response_model=face_schema.Person)
@@ -286,9 +314,7 @@ def update_person(
             )
 
         # Sanitize new name
-        clean_name = "".join(
-            c for c in new_person.name if c.isalnum() or c in (" ", "_", "-")
-        ).strip()
+        clean_name = clean_person_name(new_person.name)
 
         if not clean_name:
             raise HTTPException(

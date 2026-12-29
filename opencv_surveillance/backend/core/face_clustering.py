@@ -537,10 +537,8 @@ class FaceClusteringService:
         if not cluster:
             return {"success": False, "message": f"Cluster {cluster_id} not found"}
 
-        # Sanitize person name
-        clean_name = "".join(
-            c for c in person_name if c.isalnum() or c in (" ", "_", "-")
-        ).strip()
+        from backend.core.person_names import resolve_person_name
+        clean_name = resolve_person_name(db, person_name)
 
         if not clean_name:
             return {"success": False, "message": "Invalid person name"}
@@ -1251,10 +1249,8 @@ class FaceClusteringService:
                 "message": f"Cluster {cluster_id} not found"
             }
 
-        # Sanitize person name
-        clean_name = "".join(
-            c for c in person_name if c.isalnum() or c in (" ", "_", "-")
-        ).strip()
+        from backend.core.person_names import resolve_person_name
+        clean_name = resolve_person_name(db, person_name)
 
         if not clean_name:
             return {
@@ -1328,7 +1324,12 @@ class FaceClusteringService:
         previous_label = cluster.label
 
         # Update cluster in database
+        from backend.core.person_reassignment import confirm_person
+        person = confirm_person(db, clean_name)
+        person_id = person.id if person else None
+
         cluster.label = clean_name
+        cluster.person_id = person_id
         cluster.is_identified = True
         cluster.updated_at = datetime.utcnow()
 
@@ -1336,7 +1337,8 @@ class FaceClusteringService:
         updated_count = db.query(FaceDetectionEvent).filter(
             FaceDetectionEvent.cluster_id == cluster_id
         ).update({
-            "person_name": clean_name
+            "person_name": clean_name,
+            "person_id": person_id
         }, synchronize_session=False)
 
         # Sweep by NAME as well as by cluster, because a detection can carry the
@@ -1378,7 +1380,8 @@ class FaceClusteringService:
                         FaceDetectionEvent.cluster_id.is_(None),
                         FaceDetectionEvent.cluster_id != cluster_id,
                     ),
-                ).update({"person_name": clean_name}, synchronize_session=False)
+                ).update({"person_name": clean_name, "person_id": person_id},
+                         synchronize_session=False)
 
         db.commit()
 

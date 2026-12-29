@@ -46,6 +46,26 @@ class PeopleListResponse(BaseModel):
     total: int
 
 
+class LostPerson(BaseModel):
+    """A person named on detections but missing from the People page"""
+
+    name: str
+    detections: int = Field(..., description="Detections that carry this name")
+    photos: int = Field(..., description="Pictures that can be restored from them")
+
+
+class LostPeople(BaseModel):
+    people: List[LostPerson]
+
+
+class RestorePeopleRequest(BaseModel):
+    names: List[str] = Field(..., min_length=1, description="Names from the lost-people list")
+
+
+class RestoredPeople(BaseModel):
+    restored: List[str]
+
+
 class PhotoInfo(BaseModel):
     """Schema for photo information"""
 
