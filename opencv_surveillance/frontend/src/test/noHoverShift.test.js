@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
 /**
- * An element that moves up on hover leaves the pointer resting on its lower
- * edge outside it. Hover ends, it drops back under the pointer, and it flickers
+ * An element that moves on hover leaves a pointer resting on the edge it moves
+ * away from outside it. Hover ends, it drops back under the pointer, and it flickers
  * for as long as the pointer stays there. Use colour or shadow for hover.
  */
 it('no stylesheet moves an element out from under the pointer on hover', () => {
@@ -16,7 +16,7 @@ it('no stylesheet moves an element out from under the pointer on hover', () => {
     if (!file.endsWith('.css')) continue;
     const css = readFileSync(join(src, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     for (const [, selector, body] of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
-      if (selector.includes(':hover') && /transform:\s*translateY\(-[\d.]+(px|rem)\)/.test(body)) {
+      if (selector.includes(':hover') && /translate[^;(]*\([^;]*\d(px|r?em)/.test(body)) {
         offenders.push(`${file}: ${selector.trim()}`);
       }
     }

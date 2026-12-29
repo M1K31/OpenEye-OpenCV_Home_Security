@@ -381,7 +381,6 @@ html.aquasecurity-theme .event-timeline {
 .timeline-item:hover {
   background: var(--bg-hover);
   border-color: var(--theme-primary);
-  transform: translateX(4px);
 }
 
 html.aquasecurity-theme .timeline-item {
@@ -452,7 +451,6 @@ html.aquasecurity-theme .timeline-item:hover {
 
 .timeline-item.clickable:hover {
   background: var(--bg-hover);
-  transform: translateX(4px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
