@@ -15,6 +15,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/apiClient';
+import authService from '../services/authService';
+import ChangePasswordModal from '../components/ChangePasswordModal';
 import { logger } from '../utils/logger';
 import ThemeSelectorPage from './ThemeSelectorPage';
 import './UserProfilePage.css';
@@ -29,6 +31,7 @@ const UserProfilePage = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   
   // Available options
   const [faceProfiles, setFaceProfiles] = useState([]);
@@ -86,6 +89,17 @@ const UserProfilePage = () => {
     loadCameras();
   }, []);
   
+  // After a save only the displayed account is read again. The page stays up and
+  // the forms are left alone, so nothing typed meanwhile is lost.
+  const refreshUser = async () => {
+    try {
+      setUser((await apiClient.get('/users/me')).data);
+    } catch (err) {
+      showMessage('Failed to refresh profile: ' + (describeApiError(err)), 'error');
+    }
+  };
+
+  // Fills every form, so the page is held back until it is done.
   const loadUserData = async () => {
     setLoading(true);
     try {
@@ -156,7 +170,7 @@ const UserProfilePage = () => {
     try {
       await apiClient.put(`/users/${user.id}`, profileForm);
       showMessage('Profile updated successfully');
-      loadUserData();
+      refreshUser();
     } catch (err) {
       showMessage('Failed to save profile: ' + (describeApiError(err)), 'error');
     } finally {
@@ -204,7 +218,7 @@ const UserProfilePage = () => {
         await apiClient.delete(`/users/${user.id}/link-face`);
         showMessage('Face profile unlinked');
       }
-      loadUserData();
+      refreshUser();
     } catch (err) {
       showMessage('Failed to link face: ' + (describeApiError(err)), 'error');
     }
@@ -221,6 +235,15 @@ const UserProfilePage = () => {
     );
   }
   
+  if (!user) {
+    return (
+      <div className="user-profile-page">
+        <p role="alert">{message?.text || 'Your profile could not be loaded.'}</p>
+        <button className="btn btn-secondary" onClick={loadUserData}>Try Again</button>
+      </div>
+    );
+  }
+
   return (
     <div className="user-profile-page">
       <header className="page-header">
@@ -584,10 +607,15 @@ const UserProfilePage = () => {
             </p>
             <button 
               className="btn btn-secondary"
-              onClick={() => navigate('/settings?tab=security')}
+              onClick={() => setShowChangePassword(true)}
             >
               Change Password
             </button>
+            <ChangePasswordModal
+              isOpen={showChangePassword}
+              onClose={() => setShowChangePassword(false)}
+              user={user}
+            />
           </section>
           
           <section className="settings-section">
@@ -610,7 +638,7 @@ const UserProfilePage = () => {
             </div>
             <button 
               className="btn btn-secondary"
-              onClick={() => navigate('/settings?tab=security')}
+              onClick={() => navigate('/system?tab=2fa')}
             >
               {user.two_factor_enabled ? 'Manage 2FA' : 'Enable 2FA'}
             </button>
@@ -633,7 +661,7 @@ const UserProfilePage = () => {
                   try {
                     await apiClient.post('/token/revoke-all');
                     showMessage('All sessions revoked. You will be logged out.');
-                    setTimeout(() => navigate('/login'), 2000);
+                    setTimeout(() => authService.handleAuthFailure(), 2000);
                   } catch (err) {
                     showMessage('Failed to revoke sessions', 'error');
                   }

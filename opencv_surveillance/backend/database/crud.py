@@ -34,7 +34,12 @@ def create_user(db: Session, user: user_schema.UserCreate):
     db_user = models.User(
         username=user.username,
         email=user.email,
-        hashed_password=hashed_password)
+        hashed_password=hashed_password,
+        role=user.role.value,
+        display_name=user.display_name,
+        face_profile_name=user.face_profile_name,
+        synced_from=user.synced_from,
+        external_id=user.external_id)
     db.add(db_user)
     db.commit()
     db.refresh(db_user)

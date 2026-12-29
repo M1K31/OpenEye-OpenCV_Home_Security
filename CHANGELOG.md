@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- Change Password dialog under Profile → Security. Its button used to open a blank page.
+- `reset_admin_password.py` takes `--username` and `--list`.
+
+### Fixed
+- `reset_admin_password.py` and `create_admin_user.py` could change a different database from the one the server uses and still report success. Both now load the server's configuration, print the database they opened, apply the password rules, and end the account's sessions. The `admin123` default password is gone.
+- Creating a user from the Users page discarded the role, display name and face profile, so every new account was a viewer.
+- Last login was never recorded.
+- A wrong current password was answered as an expired session, which signed the user out.
+- The reset form gives the same answer for a missing account as for one without two-factor authentication. An account that has it still gets a different answer. The form's fields tell the browser what they hold, so an unrelated saved login is less likely to be filled in.
+- Errors in the Users dialogs appeared behind the dialog, and Escape did not close them.
+- Saving a profile or a user replaced the whole page with a loading screen.
+- Tests no longer write sign-ins to a real installation's audit log.
+
+---
+
 ## [3.11.9] - 2026-11-03
 
 ### Added

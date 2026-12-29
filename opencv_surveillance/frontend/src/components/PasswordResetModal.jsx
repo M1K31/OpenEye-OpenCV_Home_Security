@@ -140,8 +140,8 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
     }
 
     // Validate password length
-    if (newPassword.length < 4) {
-      setError('Password must be at least 4 characters');
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters');
       return;
     }
 
@@ -209,7 +209,10 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
           {step === 1 && (
             <form onSubmit={handleCheckUsername}>
               <p style={{ marginBottom: 'var(--spacing-lg, 24px)', color: 'var(--text-secondary)' }}>
-                Password reset is only available for users with Two-Factor Authentication enabled.
+                Enter the account to reset. It needs two-factor authentication turned on.
+              </p>
+              <p style={{ marginBottom: 'var(--spacing-lg, 24px)', color: 'var(--text-secondary)' }}>
+                Without it, run <code>reset_admin_password.py</code> on the computer OpenEye runs on.
               </p>
 
               <div style={{ marginBottom: 'var(--spacing-lg, 24px)' }}>
@@ -218,7 +221,11 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
                 </label>
                 <input
                   id="username-input"
+                  name="username"
                   type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Enter your username"
@@ -265,10 +272,12 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
                 </label>
                 <input
                   id="username-display"
+                  name="username"
                   type="text"
+                  autoComplete="username"
                   value={username}
                   style={{...styles.input, opacity: 0.6, cursor: 'not-allowed'}}
-                  disabled
+                  readOnly
                 />
               </div>
 
@@ -288,7 +297,9 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
                   maxLength={6}
                   pattern="\d{6}"
                   disabled={loading}
-                  autoComplete="off"
+                  name="totp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                 />
                 <small style={styles.hint}>Enter 6-digit code from your authenticator app</small>
               </div>
@@ -303,11 +314,16 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Enter new password"
+                  aria-describedby="new-password-rules"
                   style={styles.input}
                   required
-                  minLength={4}
+                  minLength={8}
+                  autoComplete="new-password"
                   disabled={loading}
                 />
+                <small id="new-password-rules" style={styles.hint}>
+                  At least 8 characters, with upper and lower case letters, a number and a symbol
+                </small>
               </div>
 
               <div style={{ marginBottom: 'var(--spacing-lg, 24px)' }}>
@@ -322,7 +338,8 @@ const PasswordResetModal = ({ isOpen, onClose }) => {
                   placeholder="Confirm new password"
                   style={styles.input}
                   required
-                  minLength={4}
+                  minLength={8}
+                  autoComplete="new-password"
                   disabled={loading}
                 />
               </div>

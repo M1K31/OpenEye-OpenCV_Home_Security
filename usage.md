@@ -47,7 +47,21 @@ venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8200
 2. **Create Admin Account** → "Get Started" → set a username + password (8–72 chars,
    upper + lower + number + special).
 3. Log in. Sessions use JWT.
-4. **Forgot the admin password?** Use the password reset flow / `create_admin_user.py`.
+4. **Forgot a password?** With two-factor authentication on, use **Forgot Password?** on
+   the sign-in page. Without it, run the reset script on the computer OpenEye runs on:
+
+   ```bash
+   # Installed with deploy.sh
+   ~/.local/share/openeye/venv/bin/python ~/.local/share/openeye/app/reset_admin_password.py
+
+   # From a source checkout, in opencv_surveillance/
+   python reset_admin_password.py --list
+   python reset_admin_password.py --username NAME
+   ```
+
+   It prints the database and the account before asking for a password. If no
+   administrator is left, `create_admin_user.py` creates one.
+5. **Change your password**: System & Alerts → Profile → Security. Every session is signed out.
 
 ---
 

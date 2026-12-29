@@ -57,7 +57,8 @@ export function describeApiError(error, fallback) {
  * `loc` is a path such as ["body", "face_ids", 0]; "body" carries no meaning
  * for a reader and is dropped. The offending value is included when it is small
  * enough to show, because "face_ids.0: Input should be a valid integer" is far
- * easier to act on when it also says the value was "face-123".
+ * easier to act on when it also says the value was "face-123". Never for a
+ * password or code: that would print it on screen.
  */
 function describeValidationItem(item) {
   if (!item || typeof item !== 'object') {
@@ -67,10 +68,12 @@ function describeValidationItem(item) {
   const path = Array.isArray(item.loc)
     ? item.loc.filter(part => part !== 'body' && part !== 'query').join('.')
     : '';
-  const reason = item.msg || item.type || 'is not valid';
+  // Pydantic puts "Value error, " in front of the messages we write ourselves.
+  const reason = (item.msg || item.type || 'is not valid').replace(/^Value error, /, '');
 
   let received = '';
-  if (item.input !== undefined && item.input !== null) {
+  const isSecret = /password|secret|token|code/i.test(path);
+  if (!isSecret && item.input !== undefined && item.input !== null) {
     const shown = typeof item.input === 'string' ? item.input : JSON.stringify(item.input);
     if (shown && shown.length <= 40) received = ` (received ${shown})`;
   }

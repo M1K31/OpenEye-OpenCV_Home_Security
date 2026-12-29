@@ -12,13 +12,14 @@
  * - Link face profiles
  * - Manage camera permissions
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/apiClient';
 import { logger } from '../utils/logger';
 import './UserManagementPage.css';
 import { describeApiError } from '../utils/apiError';
 import { useConfirm } from '../context/ConfirmContext';
+import Modal from '../components/Modal';
 
 const UserManagementPage = () => {
   const navigate = useNavigate();
@@ -26,6 +27,11 @@ const UserManagementPage = () => {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // Shown inside the open dialog; the page's own banner is behind it.
+  const [formError, setFormError] = useState(null);
+  // A dialog stays open while it submits, so its answer has somewhere to go.
+  const [submitting, setSubmitting] = useState(false);
+  const latestLoad = useRef(0);
   const [currentUser, setCurrentUser] = useState(null);
   
   // Modal states
@@ -63,15 +69,20 @@ const UserManagementPage = () => {
     }
   };
   
+  // `loading` covers the first load only, so a change to one user does not
+  // replace the whole page with the spinner.
   const loadUsers = async () => {
-    setLoading(true);
+    const thisLoad = ++latestLoad.current;
     try {
       const response = await apiClient.get('/users/', {
         params: { page: 1, page_size: 100, include_inactive: true }
       });
+      // A slower, older answer must not replace a newer one.
+      if (thisLoad !== latestLoad.current) return;
       setUsers(response.data.users || []);
       setError(null);
     } catch (err) {
+      if (thisLoad !== latestLoad.current) return;
       setError('Failed to load users: ' + (describeApiError(err)));
     } finally {
       setLoading(false);
@@ -90,18 +101,26 @@ const UserManagementPage = () => {
   
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setFormError(null);
+    setSubmitting(true);
     try {
       await apiClient.post('/users/', formData);
       setShowCreateModal(false);
       resetForm();
       loadUsers();
     } catch (err) {
-      setError('Failed to create user: ' + (describeApiError(err)));
+      setFormError('Failed to create user: ' + (describeApiError(err)));
+    } finally {
+      setSubmitting(false);
     }
   };
   
   const handleUpdateUser = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setFormError(null);
+    setSubmitting(true);
     try {
       await apiClient.put(`/users/${selectedUser.id}`, {
         username: formData.username,
@@ -113,7 +132,9 @@ const UserManagementPage = () => {
       resetForm();
       loadUsers();
     } catch (err) {
-      setError('Failed to update user: ' + (describeApiError(err)));
+      setFormError('Failed to update user: ' + (describeApiError(err)));
+    } finally {
+      setSubmitting(false);
     }
   };
   
@@ -180,6 +201,14 @@ const UserManagementPage = () => {
       face_profile_name: ''
     });
     setSelectedUser(null);
+    setFormError(null);
+  };
+
+  const closeModals = () => {
+    if (submitting) return;
+    setShowCreateModal(false);
+    setShowEditModal(false);
+    resetForm();
   };
   
   const getRoleBadgeClass = (role) => {
@@ -316,13 +345,13 @@ const UserManagementPage = () => {
       
       {/* Create User Modal */}
       {showCreateModal && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h2>Create New User</h2>
+        <Modal isOpen onClose={closeModals} title="Create New User" closeOnBackdropClick={false}>
+          <div>
             <form onSubmit={handleCreateUser}>
               <div className="form-group">
-                <label>Username *</label>
+                <label htmlFor="user-form-1">Username *</label>
                 <input
+                  id="user-form-1"
                   type="text"
                   value={formData.username}
                   onChange={(e) => setFormData({...formData, username: e.target.value})}
@@ -331,26 +360,31 @@ const UserManagementPage = () => {
                 />
               </div>
               <div className="form-group">
-                <label>Email</label>
+                <label htmlFor="user-form-2">Email</label>
                 <input
+                  id="user-form-2"
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({...formData, email: e.target.value})}
                 />
               </div>
               <div className="form-group">
-                <label>Password *</label>
+                <label htmlFor="user-form-3">Password *</label>
                 <input
+                  id="user-form-3"
                   type="password"
+                  autoComplete="new-password"
                   value={formData.password}
                   onChange={(e) => setFormData({...formData, password: e.target.value})}
                   required
                   minLength={8}
                 />
+                <small>At least 8 characters, with upper and lower case letters, a number and a symbol</small>
               </div>
               <div className="form-group">
-                <label>Display Name</label>
+                <label htmlFor="user-form-4">Display Name</label>
                 <input
+                  id="user-form-4"
                   type="text"
                   value={formData.display_name}
                   onChange={(e) => setFormData({...formData, display_name: e.target.value})}
@@ -358,8 +392,9 @@ const UserManagementPage = () => {
                 />
               </div>
               <div className="form-group">
-                <label>Role</label>
+                <label htmlFor="user-form-5">Role</label>
                 <select
+                  id="user-form-5"
                   value={formData.role}
                   onChange={(e) => setFormData({...formData, role: e.target.value})}
                 >
@@ -369,8 +404,9 @@ const UserManagementPage = () => {
                 </select>
               </div>
               <div className="form-group">
-                <label>Link Face Profile</label>
+                <label htmlFor="user-form-6">Link Face Profile</label>
                 <select
+                  id="user-form-6"
                   value={formData.face_profile_name}
                   onChange={(e) => setFormData({...formData, face_profile_name: e.target.value})}
                 >
@@ -381,31 +417,29 @@ const UserManagementPage = () => {
                 </select>
                 <small>Link to a face recognition profile for automatic detection</small>
               </div>
+              {formError && <p role="alert" className="form-error">{formError}</p>}
               <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" onClick={() => {
-                  setShowCreateModal(false);
-                  resetForm();
-                }}>
+                <button type="button" className="btn btn-secondary" onClick={closeModals} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Create User
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? 'Creating…' : 'Create User'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
       
       {/* Edit User Modal */}
       {showEditModal && selectedUser && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h2>Edit User: {selectedUser.username}</h2>
+        <Modal isOpen onClose={closeModals} title={`Edit User: ${selectedUser.username}`} closeOnBackdropClick={false}>
+          <div>
             <form onSubmit={handleUpdateUser}>
               <div className="form-group">
-                <label>Username</label>
+                <label htmlFor="user-form-7">Username</label>
                 <input
+                  id="user-form-7"
                   type="text"
                   value={formData.username}
                   onChange={(e) => setFormData({...formData, username: e.target.value})}
@@ -413,16 +447,18 @@ const UserManagementPage = () => {
                 />
               </div>
               <div className="form-group">
-                <label>Email</label>
+                <label htmlFor="user-form-8">Email</label>
                 <input
+                  id="user-form-8"
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({...formData, email: e.target.value})}
                 />
               </div>
               <div className="form-group">
-                <label>Display Name</label>
+                <label htmlFor="user-form-9">Display Name</label>
                 <input
+                  id="user-form-9"
                   type="text"
                   value={formData.display_name}
                   onChange={(e) => setFormData({...formData, display_name: e.target.value})}
@@ -430,8 +466,9 @@ const UserManagementPage = () => {
                 />
               </div>
               <div className="form-group">
-                <label>Link Face Profile</label>
+                <label htmlFor="user-form-10">Link Face Profile</label>
                 <select
+                  id="user-form-10"
                   value={formData.face_profile_name}
                   onChange={(e) => setFormData({...formData, face_profile_name: e.target.value})}
                 >
@@ -441,20 +478,18 @@ const UserManagementPage = () => {
                   ))}
                 </select>
               </div>
+              {formError && <p role="alert" className="form-error">{formError}</p>}
               <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" onClick={() => {
-                  setShowEditModal(false);
-                  resetForm();
-                }}>
+                <button type="button" className="btn btn-secondary" onClick={closeModals} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Save Changes
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
       
       {/* Info Panel */}
@@ -481,8 +516,3 @@ const UserManagementPage = () => {
 };
 
 export default UserManagementPage;
-
-
-
-
-

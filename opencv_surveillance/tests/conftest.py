@@ -198,6 +198,24 @@ def isolate_storage_paths(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def isolate_audit_log(tmp_path, monkeypatch):
+    """
+    Send audit events to a temporary file.
+
+    The audit logger is created at import and writes under the data root, so test
+    sign-ins ("testuser", "adminuser") were recorded in a real installation's
+    security log.
+    """
+    from backend.core.audit_logger import get_audit_logger
+
+    log_dir = tmp_path / "audit"
+    log_dir.mkdir()
+    monkeypatch.setattr(get_audit_logger(), "log_dir", log_dir)
+    monkeypatch.setattr(get_audit_logger(), "audit_log_path", log_dir / "audit.jsonl")
+    yield
+
+
 @pytest.fixture
 def admin_user(db_session):
     """
