@@ -83,8 +83,9 @@ def provider_to_response(provider: NotificationProvider) -> NotificationProvider
         logger.error("Cannot decrypt notification provider %s", provider.id)
         config_summary = {}
         test_status = "failed"
-        test_error = ("The saved credentials can't be read, because the encryption "
-                      "key has changed. Edit this provider and enter them again.")
+        test_error = ("The saved credentials can't be read. This usually means the "
+                      "encryption key has changed. Edit this provider and enter "
+                      "them again.")
 
     return NotificationProviderResponse(
         id=provider.id,
