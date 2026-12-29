@@ -93,9 +93,15 @@ def test_an_empty_message_names_the_person_and_camera(db_session, sent):
     assert "Bob detected at front" in sent[0].body
 
 
-def test_quiet_hours_are_kept(db_session, sent):
+def test_quiet_hours_are_kept(db_session, sent, monkeypatch):
+    class ElevenAtNight(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 29, 23, 0, tzinfo=tz)
+
+    monkeypatch.setattr("backend.core.alert_manager.datetime", ElevenAtNight)
     _settings(db_session, 1, quiet_hours_enabled=True,
-              quiet_hours_start="00:00", quiet_hours_end="23:59")
+              quiet_hours_start="22:00", quiet_hours_end="07:00")
     _settings(db_session, 2)
     _rule(db_session)
     _detect_from_a_camera_thread()
@@ -128,3 +134,21 @@ def test_an_alert_that_cannot_be_queued_is_not_a_success(db_session, sent):
     _settings(db_session, 1)
     result = automation_engine.execute_alert_action({}, "Bob", "front", db_session)
     assert result["success"] is False
+
+
+def test_a_failure_on_the_app_loop_is_logged(caplog):
+    async def fail():
+        raise ValueError("mail server is down")
+
+    async def app():
+        before = asyncio.all_tasks()
+        notification_dispatch.set_app_loop(asyncio.get_running_loop())
+        assert notification_dispatch.run_from_thread(fail()) is True
+        await asyncio.sleep(0)
+        await asyncio.gather(*(asyncio.all_tasks() - before))
+
+    try:
+        asyncio.run(app())
+    finally:
+        notification_dispatch.set_app_loop(None)
+    assert "mail server is down" in caplog.text

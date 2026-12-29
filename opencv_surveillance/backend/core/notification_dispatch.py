@@ -55,7 +55,12 @@ def run_from_thread(coro) -> bool:
     try:
         if loop is None or loop.is_closed() or not loop.is_running():
             raise RuntimeError("the app's event loop is not running")
-        asyncio.run_coroutine_threadsafe(_log_failure(coro), loop)
+        task = _log_failure(coro)
+        try:
+            asyncio.run_coroutine_threadsafe(task, loop)
+        except Exception:
+            task.close()
+            raise
         return True
     except Exception as error:
         coro.close()
