@@ -122,7 +122,7 @@ const MergeClustersModal = ({ clusterIds, onClose, onSuccess }) => {
               <div className="form-group">
                 <label htmlFor="merge-name">
                   Person Name (Optional)
-                  <span className="label-hint">Leave empty to keep unidentified</span>
+                  <span className="label-hint">Leave empty to keep the name they have. Needed when they have different names.</span>
                 </label>
                 <input
                   type="text"

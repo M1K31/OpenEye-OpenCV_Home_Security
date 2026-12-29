@@ -60,6 +60,7 @@ class ClusterFaceResponse(BaseModel):
     location_right: int
     location_bottom: int
     location_left: int
+    confirmed_at: Optional[datetime] = Field(None, description="When somebody confirmed the face belongs here")
     
     class Config:
         from_attributes = True
@@ -121,7 +122,7 @@ class AssignNameResponse(BaseModel):
 class MergeClustersRequest(BaseModel):
     """Schema for merging clusters"""
     cluster_ids: List[int] = Field(..., description="List of cluster IDs to merge")
-    new_name: Optional[str] = Field(None, description="Optional name for merged cluster")
+    new_name: Optional[str] = Field(None, description="Name for the merged person; required when the clusters have different names")
 
 
 class MergeClustersResponse(BaseModel):
@@ -134,7 +135,7 @@ class MergeClustersResponse(BaseModel):
 
 class DeleteClusterRequest(BaseModel):
     """Schema for deleting cluster"""
-    reassign_unknown: bool = Field(True, description="Reassign faces to Unknown")
+    reassign_unknown: bool = Field(True, description="Reset placeholder names to Unknown; names somebody chose are kept")
     delete_faces: bool = Field(False, description="Permanently delete face detection events (for test data)")
 
 

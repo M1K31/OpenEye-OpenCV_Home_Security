@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Change Password dialog under Profile → Security. Its button used to open a blank page.
 - `reset_admin_password.py` takes `--username` and `--list`.
 - The People page lists anyone named on detections who has no profile, and restores the ones you choose.
+- Rename a person from the People page. Their detections, clusters, training, automations and linked account follow.
 
 ### Fixed
 - `reset_admin_password.py` and `create_admin_user.py` could change a different database from the one the server uses and still report success. Both now load the server's configuration, print the database they opened, apply the password rules, and end the account's sessions. The `admin123` default password is gone.
@@ -21,8 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Faces moved out of a cluster stayed in its photos and training, and moving all of them could detach them from their new group. "Load More" skipped as many faces as had been moved.
 - A name with punctuation, such as O'Brien, could become two people. All routes now store names the same way.
 - Marking faces as Unknown created a person called Unknown.
-- A face kept its link to the old person after it was moved to a new group, its cluster was deleted, or duplicate clusters were combined.
+- A face kept its link to the old person after it was moved to a new group, or duplicate clusters were combined.
 - A cluster could be pictured by somebody moved out of it. If photos cannot be written, moving faces now says so and finishes the rest.
+- Deleting a person left their record and snapshots behind. Deleting every face in a cluster left the pictures and the training.
+- Deleting a named cluster reset its faces to Unknown. They now keep the name somebody chose.
+- Merging clusters under a new name did not rename the faces or create the person, and failed when a cluster was empty. Clusters with different names now need the name to keep.
+- Confirming a face stored nothing. Confirmed faces are marked, and stay together when clustering starts over.
 - Last login was never recorded.
 - A wrong current password was answered as an expired session, which signed the user out.
 - The reset form gives the same answer for a missing account as for one without two-factor authentication. An account that has it still gets a different answer. The form's fields tell the browser what they hold, so an unrelated saved login is less likely to be filled in.

@@ -22,7 +22,12 @@ from backend.core.camera_manager import manager as camera_manager
 from backend.core.live_frame import get_live_frame
 from backend.core.auth import get_current_active_user, require_user, require_admin
 from backend.api.schemas import user as user_schema
-from backend.core.person_names import clean_person_name, resolve_person_name
+from backend.core.person_changes import (
+    NameNotAllowed,
+    delete_person as delete_person_everywhere,
+    rename_person,
+)
+from backend.core.person_names import resolve_person_name
 from backend.core.person_reassignment import (
     confirm_person,
     find_lost_people,
@@ -294,6 +299,7 @@ def get_person(
 def update_person(
     person_name: str,
     new_person: face_schema.PersonUpdate,
+    db: Session = Depends(get_db),
     current_user: user_schema.User = Depends(require_user),
 ):
     """
@@ -302,62 +308,22 @@ def update_person(
     **Authentication Required**: Admin or User role
     """
     try:
-        face_manager = get_face_manager()
-        old_path = os.path.join(face_manager.faces_folder, person_name)
-
-        # Check if person exists
-        if not os.path.exists(old_path):
-            raise HTTPException(
-                status_code=404, detail=f"Person '{person_name}' not found"
-            )
-
-        # Validate new name
-        if not new_person.name or not new_person.name.strip():
-            raise HTTPException(
-                status_code=400, detail="New person name cannot be empty"
-            )
-
-        # Sanitize new name
-        clean_name = clean_person_name(new_person.name)
-
-        if not clean_name:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid new person name")
-
-        # Check if new name already exists
-        new_path = os.path.join(face_manager.faces_folder, clean_name)
-        if os.path.exists(new_path) and clean_name != person_name:
-            raise HTTPException(
-                status_code=400, detail=f"Person '{clean_name}' already exists"
-            )
-
-        # Rename the directory
-        if clean_name != person_name:
-            os.rename(old_path, new_path)
-            logger.info(f"Renamed person '{person_name}' to '{clean_name}'")
-
-        # Count photos and get preview
-        photo_files = [
-            f
-            for f in os.listdir(new_path)
-            if f.lower().endswith((".jpg", ".jpeg", ".png"))
-        ]
-        photo_count = len(photo_files)
-        
-        # Get preview photo URL
-        preview_photo_url = None
-        if photo_files:
-            photo_files.sort()
-            preview_photo_url = f"/faces/{clean_name}/{photo_files[0]}"
+        name = rename_person(db, person_name, new_person.name)
+        photo_files = sorted(
+            str(image.relative_to(paths.faces_dir / name)) for image in iter_images(name))
 
         return face_schema.Person(
-            name=clean_name,
-            photo_count=photo_count,
-            path=str(new_path),
-            preview_photo_url=preview_photo_url
+            name=name,
+            photo_count=len(photo_files),
+            path=str(paths.faces_dir / name),
+            preview_photo_url=f"/faces/{name}/{photo_files[0]}" if photo_files else None,
         )
 
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404, detail=f"Person '{person_name}' not found")
+    except NameNotAllowed as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
@@ -391,30 +357,11 @@ def delete_person(
     **Authentication Required**: Admin role only
     """
     try:
-        face_manager = get_face_manager()
-        success = face_manager.delete_person(person_name)
-
-        if not success:
+        removed = delete_person_everywhere(db, person_name)
+        if removed is None:
             raise HTTPException(
                 status_code=404, detail=f"Person '{person_name}' not found"
             )
-
-        # Anything still pointing at the now-deleted person.
-        #
-        # Note the exact match: values like "Unknown" are the placeholder for a
-        # face that was seen but not recognised, not a person anyone deleted, and
-        # must survive untouched.
-        detections_removed = (
-            db.query(models.FaceDetectionEvent)
-            .filter(models.FaceDetectionEvent.person_name == person_name)
-            .delete(synchronize_session=False)
-        )
-
-        clusters_cleared = (
-            db.query(models.FaceCluster)
-            .filter(models.FaceCluster.label == person_name)
-            .delete(synchronize_session=False)
-        )
 
         # Automations are NOT deleted. A rule is a thing the user built on
         # purpose, and silently removing it because a face was deleted would be a
@@ -425,16 +372,14 @@ def delete_person(
             .count()
         )
 
-        db.commit()
-
         logger.info(
             "Deleted person '%s': %s detection(s), %s cluster(s) removed; "
             "%s automation rule(s) still reference this name",
-            person_name, detections_removed, clusters_cleared, affected_rules)
+            person_name, removed.detections, removed.clusters, affected_rules)
 
         message = (
-            f"Person '{person_name}' deleted, along with {detections_removed} "
-            f"detection(s) and {clusters_cleared} cluster(s)."
+            f"Person '{person_name}' deleted, along with {removed.detections} "
+            f"detection(s) and {removed.clusters} cluster(s)."
         )
         if affected_rules:
             message += (

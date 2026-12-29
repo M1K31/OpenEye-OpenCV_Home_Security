@@ -324,6 +324,12 @@
   background: var(--bg-panel);
 }
 
+.face-confirmed {
+  margin-top: 0.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
 .face-camera {
   font-weight: 500;
   margin-bottom: 0.125rem;

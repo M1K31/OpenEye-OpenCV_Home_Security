@@ -5,6 +5,7 @@ API routes for face clustering
 """
 
 import logging
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from typing import List
@@ -90,6 +91,7 @@ def _move_out(db: Session, cluster_id: int, faces: list, reassign_to, algorithm:
         face.cluster_id = group_id
         face.person_name = "Unknown"
         face.person_id = None
+        face.confirmed_at = None
     return None, group_id, _settle(db, cluster_id), ""
 
 
@@ -860,7 +862,7 @@ def review_face(
     - **reassign_to:** (for rejections) Person name to reassign to, or None for new unknown cluster
 
     **Workflow:**
-    - Confirm: Increases confidence in the association (future enhancement: track confirmed status)
+    - Confirm: Records that the face belongs here, so starting clustering over keeps it
     - Reject: Moves face to different cluster or creates new unknown cluster
     """
     try:
@@ -879,12 +881,12 @@ def review_face(
             )
 
         if request.action == "confirm":
-            # For now, confirmation is implicit - face stays in cluster
-            # Future: could track explicit confirmation status
+            face.confirmed_at = datetime.utcnow()
+            db.commit()
             logger.info(f"Face {face_id} confirmed in cluster {cluster_id}")
             return FaceReviewResponse(
                 success=True,
-                message=f"Face {face_id} confirmed in cluster",
+                message="Face confirmed",
                 face_id=face_id,
                 action="confirm"
             )
@@ -967,7 +969,9 @@ def bulk_review_faces(
         noun = "face" if count == 1 else "faces"
 
         if request.action == "confirm":
-            # Future: mark faces as explicitly confirmed
+            for face in faces:
+                face.confirmed_at = datetime.utcnow()
+            db.commit()
             logger.info(f"Bulk confirmed {count} faces in cluster {cluster_id}")
             return BulkFaceReviewResponse(
                 success=True,

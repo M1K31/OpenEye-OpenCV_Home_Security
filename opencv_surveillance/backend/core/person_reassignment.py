@@ -253,7 +253,8 @@ def _retire_if_empty_placeholder(person_name: str, final_count: int, db) -> None
         logger.debug("Optional DB record cleanup for placeholder '%s' skipped: %s", person_name, exc)
 
 
-def rebuild_gallery(person_name: str, db, dry_run: bool = True) -> int:
+def rebuild_gallery(person_name: str, db, dry_run: bool = True,
+                    allow_empty: bool = False) -> int:
     """
     Regenerate a person's detected/ gallery from their own detections.
 
@@ -267,6 +268,9 @@ def rebuild_gallery(person_name: str, db, dry_run: bool = True) -> int:
     Images whose detection has since been deleted or thinned away do not come
     back. That is the intended meaning of derived: the gallery reflects the
     detections, not the other way round.
+
+    allow_empty is for a caller whose user asked for those detections to go. It
+    lifts the refusal, below, to empty a named person's gallery.
     """
     from backend.core.face_clustering import AUTO_UNKNOWN_NAME, _resolve_snapshot_path
     from backend.core.gallery import (
@@ -317,7 +321,7 @@ def rebuild_gallery(person_name: str, db, dry_run: bool = True) -> int:
     # of its detections are assigned to a real person — keeping its derived
     # gallery alive would leave the placeholder competing with the person it
     # just became.
-    if not wanted and existing and not is_placeholder:
+    if not wanted and existing and not is_placeholder and not allow_empty:
         logger.warning(
             "Refusing to empty %s's gallery: %s image(s) present but no "
             "snapshot-carrying detections. Fix the detections first.",
@@ -373,6 +377,16 @@ def _retrain(people: List[str]) -> None:
             logger.info("Retrained '%s' after reassignment: %s", person, result)
         except Exception as e:
             logger.error("Retraining '%s' failed: %s", person, e)
+
+
+def retrain_later(people: List[str]) -> None:
+    """
+    Retrain in the background, because re-encoding several hundred images takes
+    a minute or two and the caller is a click. The records are already correct;
+    this only catches the recogniser up.
+    """
+    if people:
+        threading.Thread(target=_retrain, args=(list(people),), daemon=True).start()
 
 
 def confirm_person(db, name: str):
@@ -532,6 +546,8 @@ def reassign(db, face_ids: List[int], target_name: str,
             # own merits, and can no longer rename it — a placeholder may not
             # overwrite a name a person chose.
             "cluster_id": None,
+            # Whatever was confirmed about it was about where it used to be.
+            "confirmed_at": None,
         },
         synchronize_session=False,
     )
@@ -552,13 +568,7 @@ def reassign(db, face_ids: List[int], target_name: str,
                 plan.detections_moved, target, ", ".join(plan.people_affected))
 
     if retrain:
-        # Background, because re-encoding several hundred images takes a minute
-        # or two and the caller is a click. The records are already correct;
-        # this only catches the recogniser up.
-        updated = [p for p in plan.people_affected if p not in plan.failed]
-        thread = threading.Thread(target=_retrain, args=(updated,),
-                                  daemon=True)
-        thread.start()
+        retrain_later([p for p in plan.people_affected if p not in plan.failed])
         plan.notes.append("retraining both sides in the background")
 
     return plan
@@ -576,7 +586,7 @@ def find_lost_people(db) -> List[dict]:
 
     from backend.core.face_clustering import _is_unnamed, _resolve_snapshot_path
     from backend.core.gallery import count_images, person_dir
-    from backend.core.person_names import resolve_person_name
+    from backend.core.person_names import known_names, resolve_person_name
     from backend.database.models import FaceDetectionEvent
 
     named = defaultdict(list)
@@ -586,8 +596,9 @@ def find_lost_people(db) -> List[dict]:
             named[name].append(snapshot)
 
     lost = []
+    known = known_names(db)
     for name in sorted(named):
-        stored = resolve_person_name(db, name)
+        stored = resolve_person_name(db, name, known)
         if _is_unnamed(stored):
             logger.warning("Detections named %r cannot be given a profile", name)
             continue
@@ -642,7 +653,7 @@ def restore_people(db, names: List[str]) -> List[str]:
             if {image.name for image in images_in(detected_dir(folder.name))} != before:
                 retrain.append(folder.name)
 
-    threading.Thread(target=_retrain, args=(retrain,), daemon=True).start()
+    retrain_later(retrain)
     logger.info("Restored %s from their detections", ", ".join(restored))
     return restored
 
@@ -786,7 +797,6 @@ def refresh_confirmed_people(db, retrain: bool = True) -> Dict[str, int]:
     if changed and retrain:
         logger.info("Refreshing confirmed people after new detections: %s",
                     ", ".join(f"{k} {v:+d}" for k, v in changed.items()))
-        thread = threading.Thread(target=_retrain, args=(list(changed),), daemon=True)
-        thread.start()
+        retrain_later(list(changed))
 
     return changed
