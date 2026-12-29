@@ -20,6 +20,7 @@ from backend.core.performance import paginate, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from backend.api.schemas.pagination import PaginatedResponse
 # One implementation of enrolment, shared with the startup repair so the
 # two can never drift apart.
+from backend.core.person_names import resolve_person_name
 from backend.core.face_enrolment import enrol_detections as _enrol_detections
 from pydantic import BaseModel, Field
 
@@ -505,7 +506,7 @@ def reassign_face_detection(
             raise HTTPException(status_code=404, detail=f"Face detection {face_id} not found")
 
         old_person_name = face_event.person_name
-        new_person_name = request.new_person_name.strip()
+        new_person_name = resolve_person_name(db, request.new_person_name)
 
         if not new_person_name:
             raise HTTPException(status_code=400, detail="Person name cannot be empty")
@@ -545,8 +546,8 @@ def reassign_face_detection(
                 f"Face reassigned from '{old_person_name}' to "
                 f"'{new_person_name}'. Rebuilt "
                 f"{len(result.people_affected)} gallery/galleries; retraining "
-                f"in the background."
-            ),
+                f"in the background. {result.warning}"
+            ).strip(),
             face_id=face_id,
             old_person_name=old_person_name,
             new_person_name=new_person_name,
@@ -707,7 +708,7 @@ def bulk_reassign_face_detections(
     - **new_person_name**: Name of the person to reassign to, or 'Unknown'
     """
     try:
-        new_person_name = request.new_person_name.strip()
+        new_person_name = resolve_person_name(db, request.new_person_name)
 
         if not new_person_name:
             raise HTTPException(status_code=400, detail="Person name cannot be empty")
@@ -772,6 +773,8 @@ def bulk_reassign_face_detections(
         errors = []
         if not_found_count > 0:
             errors.append(f"{not_found_count} face(s) not found")
+        if result.warning:
+            errors.append(result.warning)
 
         # _enrol_detections is deliberately NOT called here any more.
         #

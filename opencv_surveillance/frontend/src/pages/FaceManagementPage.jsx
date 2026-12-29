@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import apiClient from '../api/apiClient';
 import HelpButton from '../components/HelpButton';
+import LostPeopleNotice from '../components/LostPeopleNotice';
 import PersonDetectionsModal from '../components/PersonDetectionsModal';
 import { HELP_CONTENT } from '../utils/helpContent';
 import { logger } from '../utils/logger';
@@ -26,7 +27,8 @@ const FaceManagementPage = ({ embedded = false }) => {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'profiles');
+  const [activeTab, setActiveTab] = useState(
+    TABS.find(tab => tab.id === searchParams.get('tab'))?.id ?? 'profiles');
   const [people, setPeople] = useState([]);
   const [statistics, setStatistics] = useState({});
   const [settings, setSettings] = useState(null); // Start with null to show loading state
@@ -51,7 +53,6 @@ const FaceManagementPage = ({ embedded = false }) => {
 
   // Load data on component mount
   useEffect(() => {
-    loadPeople();
     loadStatistics();
     loadSettings();
 
@@ -59,6 +60,11 @@ const FaceManagementPage = ({ embedded = false }) => {
     const interval = setInterval(loadStatistics, 10000);
     return () => clearInterval(interval);
   }, []);
+
+  // The other tabs create people too, so the list is read again on return.
+  useEffect(() => {
+    if (activeTab === 'profiles') loadPeople();
+  }, [activeTab]);
 
   // Follow training that is already running, wherever it was started.
   //
@@ -624,6 +630,8 @@ const FaceManagementPage = ({ embedded = false }) => {
             </span>
           )}
         </div>
+
+        <LostPeopleNotice onRestored={loadPeople} />
 
         {people.length === 0 ? (
           <p className="no-people">No people added yet. Add a person to get started.</p>

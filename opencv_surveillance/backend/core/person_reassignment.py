@@ -48,6 +48,16 @@ class ReassignmentPlan:
     gallery_after: Dict[str, int] = field(default_factory=dict)
     dry_run: bool = True
     notes: List[str] = field(default_factory=list)
+    # People whose photos could not be rewritten after their detections moved.
+    failed: List[str] = field(default_factory=list)
+
+    @property
+    def warning(self) -> str:
+        """What to tell the user about a move that was only partly finished."""
+        if not self.failed:
+            return ""
+        return (f"The photos of {', '.join(self.failed)} could not be updated. Check that "
+                "the faces folder can be written to, then move a face again to retry.")
 
     def describe(self) -> str:
         lines = [
@@ -365,6 +375,89 @@ def _retrain(people: List[str]) -> None:
             logger.error("Retraining '%s' failed: %s", person, e)
 
 
+def confirm_person(db, name: str):
+    """
+    The row for a person somebody has named, created or confirmed as needed.
+
+    None for a placeholder: "Unknown" and unknownN say nobody has been named.
+    """
+    from backend.core.face_clustering import _is_unnamed
+    from backend.database.models import Person
+
+    if _is_unnamed(name):
+        return None
+
+    person = db.query(Person).filter(Person.name == name).first()
+    if person is None:
+        person = Person(name=name, origin="user", confirmed_at=datetime.utcnow())
+        db.add(person)
+        db.flush()
+        logger.info("Recorded person '%s'", name)
+    elif not person.is_confirmed:
+        person.confirmed_at = datetime.utcnow()
+        db.flush()
+    return person
+
+
+def settle_clusters(db, cluster_ids) -> List[int]:
+    """
+    Make clusters agree with the detections they still hold, after some left.
+
+    Counts, the centroid and the picture shown all come from the remaining
+    faces; a cluster with none left is deleted. Returns the ids that are gone.
+    """
+    import numpy as np
+
+    from backend.core.face_clustering import FaceClusteringService
+    from backend.database.models import FaceCluster, FaceDetectionEvent
+
+    service = FaceClusteringService()
+    deleted = []
+
+    # Before anything is counted: this application's sessions do not autoflush,
+    # so moves made on loaded rows are otherwise invisible to these queries.
+    db.flush()
+
+    for cluster_id in cluster_ids:
+        cluster = service.get_cluster_by_id(db, cluster_id)
+        if cluster is None:
+            # Already gone: retiring an emptied placeholder takes its cluster.
+            deleted.append(cluster_id)
+            continue
+
+        faces = db.query(
+            FaceDetectionEvent.face_encoding, FaceDetectionEvent.snapshot_path,
+        ).filter(FaceDetectionEvent.cluster_id == cluster_id).all()
+
+        if not faces:
+            # A query rather than db.delete(), which also clears cluster_id on
+            # faces it believes are in the cluster, including any just moved.
+            db.query(FaceCluster).filter(FaceCluster.id == cluster_id).delete(
+                synchronize_session=False)
+            deleted.append(cluster_id)
+            logger.info("Deleted cluster %s: its last face was moved", cluster_id)
+            continue
+
+        cluster.face_count = len(faces)
+        # The picture shown may be of somebody who just left.
+        cluster.representative_snapshot_path = next(
+            (snapshot for _, snapshot in faces if snapshot), None)
+        encoded = [(service.decode_face_encoding(encoding), snapshot)
+                   for encoding, snapshot in faces if encoding]
+        if encoded:
+            centroid = np.mean([encoding for encoding, _ in encoded], axis=0)
+            cluster.representative_encoding = service.encode_face_encoding(centroid)
+            pictured = [pair for pair in encoded if pair[1]]
+            if pictured:
+                cluster.representative_snapshot_path = min(
+                    pictured,
+                    key=lambda pair: service.compute_face_distance(centroid, pair[0]),
+                )[1]
+
+    db.commit()
+    return deleted
+
+
 def reassign(db, face_ids: List[int], target_name: str,
              dry_run: bool = True, retrain: bool = True) -> ReassignmentPlan:
     """
@@ -373,16 +466,16 @@ def reassign(db, face_ids: List[int], target_name: str,
     Args:
         db: database session
         face_ids: detections to move
-        target_name: the person they belong to
+        target_name: the person they belong to, or "Unknown" for nobody
         dry_run: report what would happen and change nothing
         retrain: retrain affected people in the background afterwards
     """
     from backend.core.gallery import count_images
-    from backend.database.models import FaceDetectionEvent, Person
+    from backend.core.person_names import clean_person_name, resolve_person_name
+    from backend.database.models import FaceDetectionEvent
 
-    plan = ReassignmentPlan(target=target_name, dry_run=dry_run)
-    target = (target_name or "").strip()
-    if not target:
+    plan = ReassignmentPlan(target=clean_person_name(target_name), dry_run=dry_run)
+    if not plan.target:
         plan.notes.append("no target person given")
         return plan
 
@@ -392,11 +485,14 @@ def reassign(db, face_ids: List[int], target_name: str,
         plan.notes.append("no matching detections")
         return plan
 
+    target = plan.target = resolve_person_name(db, target_name)
+
     # Everyone losing detections, plus the one gaining them. Both sides need
     # rebuilding: a cluster can hold two people, and separating them must leave
     # both correct rather than only the one being named.
     affected = {r.person_name for r in rows if r.person_name and r.person_name != "Unknown"}
-    affected.add(target)
+    if target != "Unknown":
+        affected.add(target)
     plan.people_affected = sorted(affected)
     plan.detections_moved = len(rows)
     plan.gallery_before = {p: count_images(p) for p in plan.people_affected}
@@ -420,23 +516,17 @@ def reassign(db, face_ids: List[int], target_name: str,
         plan.notes.append("uploaded/ galleries are never touched")
         return plan
 
-    person_row = db.query(Person).filter(Person.name == target).first()
-    if person_row is None:
-        # Assigning detections to a name IS a person being created by a human,
-        # so it is confirmed from the outset — which switches it off the
-        # keep-everything retention rule.
-        person_row = Person(name=target, origin="user",
-                            confirmed_at=datetime.utcnow())
-        db.add(person_row)
-        db.flush()
-        plan.notes.append(f"created person '{target}'")
+    # Assigning detections to a name IS a person being created by a human, so it
+    # is confirmed from the outset — which switches it off the keep-everything
+    # retention rule.
+    person_row = confirm_person(db, target)
 
     db.query(FaceDetectionEvent).filter(
         FaceDetectionEvent.id.in_(face_ids)
     ).update(
         {
             "person_name": target,
-            "person_id": person_row.id,
+            "person_id": person_row.id if person_row else None,
             # Cleared deliberately: this detection is no longer evidence about
             # whatever group it was in. Clustering will place it again on its
             # own merits, and can no longer rename it — a placeholder may not
@@ -448,7 +538,14 @@ def reassign(db, face_ids: List[int], target_name: str,
     db.commit()
 
     for person in plan.people_affected:
-        plan.gallery_after[person] = rebuild_gallery(person, db, dry_run=False)
+        try:
+            plan.gallery_after[person] = rebuild_gallery(person, db, dry_run=False)
+        except OSError:
+            # The move is committed. Raising would report it as failed and stop
+            # the caller settling the cluster the faces left.
+            logger.exception("Could not update the photos of '%s'", person)
+            plan.gallery_after[person] = plan.gallery_before[person]
+            plan.failed.append(person)
 
     plan.dry_run = False
     logger.info("Reassigned %s detection(s) to '%s'; rebuilt %s",
@@ -458,12 +555,96 @@ def reassign(db, face_ids: List[int], target_name: str,
         # Background, because re-encoding several hundred images takes a minute
         # or two and the caller is a click. The records are already correct;
         # this only catches the recogniser up.
-        thread = threading.Thread(target=_retrain, args=(plan.people_affected,),
+        updated = [p for p in plan.people_affected if p not in plan.failed]
+        thread = threading.Thread(target=_retrain, args=(updated,),
                                   daemon=True)
         thread.start()
         plan.notes.append("retraining both sides in the background")
 
     return plan
+
+
+def find_lost_people(db) -> List[dict]:
+    """
+    People named on detections who have nothing on the People page to show.
+
+    The cluster window used to rename detections without creating the person.
+    The names survived, so everything else can be rebuilt from them. Reads only.
+    """
+    from collections import defaultdict
+    from pathlib import Path
+
+    from backend.core.face_clustering import _is_unnamed, _resolve_snapshot_path
+    from backend.core.gallery import count_images, person_dir
+    from backend.core.person_names import resolve_person_name
+    from backend.database.models import FaceDetectionEvent
+
+    named = defaultdict(list)
+    for name, snapshot in db.query(
+            FaceDetectionEvent.person_name, FaceDetectionEvent.snapshot_path):
+        if not _is_unnamed(name):
+            named[name].append(snapshot)
+
+    lost = []
+    for name in sorted(named):
+        stored = resolve_person_name(db, name)
+        if _is_unnamed(stored):
+            logger.warning("Detections named %r cannot be given a profile", name)
+            continue
+        # Faces under another spelling of a listed person are not in their profile.
+        if stored == name and count_images(stored):
+            continue
+        sources = (_resolve_snapshot_path(s) for s in named[name])
+        photos = sum(1 for source in sources if source and Path(source).exists())
+        # An empty profile that is already listed is only worth restoring when
+        # there are photos to put in it.
+        if photos or not person_dir(stored).is_dir():
+            lost.append({"name": name, "detections": len(named[name]),
+                         "photos": photos})
+    return lost
+
+
+def restore_people(db, names: List[str]) -> List[str]:
+    """Rebuild the chosen lost people from their detections, and train them."""
+    from backend.core.face_clustering import AUTO_UNKNOWN_NAME
+    from backend.core.gallery import detected_dir, images_in
+    from backend.core.paths import paths
+    from backend.core.person_names import resolve_person_name
+    from backend.database.models import FaceDetectionEvent
+
+    restored, left = [], set()
+    for name in names:
+        stored = resolve_person_name(db, name)
+        theirs = db.query(FaceDetectionEvent).filter(
+            FaceDetectionEvent.person_name == name)
+        left.update(cluster_id for (cluster_id,) in theirs.with_entities(
+            FaceDetectionEvent.cluster_id).distinct() if cluster_id)
+        theirs.update(
+            {"person_name": stored, "person_id": confirm_person(db, stored).id,
+             "cluster_id": None},
+            synchronize_session=False)
+        restored.append(stored)
+    settle_clusters(db, left)
+
+    for name in restored:
+        rebuild_gallery(name, db, dry_run=False)
+
+    # The groups they were taken from kept their pictures, and were trained on
+    # them, so those have to be put right too.
+    retrain = list(restored)
+    if paths.faces_dir.is_dir():
+        for folder in sorted(paths.faces_dir.iterdir()):
+            if not folder.is_dir() or not AUTO_UNKNOWN_NAME.match(folder.name):
+                continue
+            # Compared by name: as many can arrive as leave.
+            before = {image.name for image in images_in(detected_dir(folder.name))}
+            rebuild_gallery(folder.name, db, dry_run=False)
+            if {image.name for image in images_in(detected_dir(folder.name))} != before:
+                retrain.append(folder.name)
+
+    threading.Thread(target=_retrain, args=(retrain,), daemon=True).start()
+    logger.info("Restored %s from their detections", ", ".join(restored))
+    return restored
 
 
 @dataclass
