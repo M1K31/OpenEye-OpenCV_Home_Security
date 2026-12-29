@@ -365,17 +365,6 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
     );
   }
 
-  // Not the form: it would hold defaults, and saving them would replace the
-  // stored settings, folder paths included.
-  if (loadFailed) {
-    return (
-      <div style={styles.loading} role="alert">
-        <p>Could not load the settings.</p>
-        <button type="button" className="btn btn-primary" onClick={loadSettings}>Try Again</button>
-      </div>
-    );
-  }
-
   return (
     <div style={embedded ? {} : styles.container}>
       <div style={styles.content}>
@@ -488,6 +477,13 @@ const SystemSettingsPage = ({ embedded = false, initialTab = null }) => {
           <Suspense fallback={<TabLoadingFallback />}>
             <ScheduledTasksPage embedded={true} />
           </Suspense>
+        ) : loadFailed ? (
+          // Not the form: it would hold defaults, and saving them would replace
+          // the stored settings, folder paths included.
+          <div style={styles.loading} role="alert">
+            <p>Could not load the settings.</p>
+            <button type="button" className="btn btn-primary" onClick={loadSettings}>Try Again</button>
+          </div>
         ) : (
           <>
             {message.text && (

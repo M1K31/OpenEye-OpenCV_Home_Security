@@ -1,9 +1,13 @@
 # Copyright (c) 2026 Smart Industries LLC (Mikel Smart)
 # This file is part of OpenEye-OpenCV_Home_Security
 """Settings must read back as saved, and only for people allowed to change them."""
+import asyncio
+from contextlib import contextmanager
+
 import pytest
 
-from backend.database import crud
+from backend.core.alert_manager import AlertManager
+from backend.database import alert_models, crud
 
 SWITCHES = ("hardware_video_encoding", "reduce_motion", "use_8pt_grid",
             "enhanced_touch_targets", "show_focus_indicators")
@@ -157,3 +161,39 @@ def test_saved_overlay_reaches_a_running_camera(monkeypatch):
     camera = MagicMock(camera_id="overlay_cam")
     module.Camera.reload_settings_from_db(camera)
     assert {key: getattr(camera, key) for key in OVERLAY} == OVERLAY
+
+
+@pytest.mark.parametrize("trigger,arguments", [
+    ("trigger_motion_alert", ("cam",)),
+    ("trigger_motion_without_face_alert", ("cam",)),
+    ("trigger_face_recognition_alert", ("cam", "Ann", 0.9, True)),
+    ("trigger_recording_alert", ("cam", True)),
+    ("trigger_object_detection_alert", ("cam", "vehicle", "car")),
+])
+def test_one_persons_alert_does_not_hold_back_anothers(
+        db_session, monkeypatch, trigger, arguments):
+    switches = {column.name: True for column in alert_models.AlertConfiguration.__table__.columns
+                if column.name.endswith("alerts_enabled")}
+    owners = [alert_models.AlertConfiguration(user_id=n, quiet_hours_enabled=False, **switches)
+              for n in (1, 2)]
+    db_session.add_all(owners)
+    db_session.commit()
+    ids = [owner.id for owner in owners]
+
+    sent = []
+
+    async def record(self, **kwargs):
+        sent.append(kwargs["config"].id)
+
+    @contextmanager
+    def session():
+        yield db_session
+
+    monkeypatch.setattr("backend.core.alert_manager.get_db_context", session)
+    monkeypatch.setattr(AlertManager, "_send_notifications", record)
+    monkeypatch.setattr(AlertManager, "_get_ecosystem_client", lambda self: None)
+    manager = AlertManager()
+    asyncio.run(getattr(manager, trigger)(*arguments))
+    assert sorted(sent) == ids
+    asyncio.run(getattr(manager, trigger)(*arguments))  # a repeat is still held back
+    assert sorted(sent) == ids

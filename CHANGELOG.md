@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saving a notification provider failed, and then the whole page did, when `NOTIFICATION_ENCRYPTION_KEY` was not set. The key is now derived from `SECRET_KEY`, and a provider that can't be read is listed with the reason.
 - Camera overlay settings were stored but never read: the video ignored them and the dialog showed defaults again. They now apply at once, survive a restart and read back as saved.
 - The Person list was always empty when creating an automation or reassigning a face group, so neither could be completed.
+- Recording alerts were never sent: they failed on a function that no longer existed.
+- One person's alert held back the same alert for everyone else. Each person's settings now have their own time limit.
 - The storage path check tested a folder relative to the working directory instead of the data root.
 
 ### Security
