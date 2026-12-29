@@ -498,7 +498,7 @@ const FaceManagementPage = ({ embedded = false }) => {
       await apiClient.put('/faces/settings', settings);
       showMessage('Settings updated successfully', 'success');
     } catch (error) {
-      showMessage('Error updating settings: ' + error.message, 'error');
+      showMessage('Error updating settings: ' + describeApiError(error), 'error');
     } finally {
       setLoading(false);
     }
@@ -593,6 +593,31 @@ const FaceManagementPage = ({ embedded = false }) => {
                 onChange={(e) => setSettings({ ...settings, recognition_threshold: parseFloat(e.target.value) })}
               />
               <small>Lower = stricter (fewer false positives)</small>
+            </div>
+            <div className="form-group">
+              <label htmlFor="unknown-photo-interval">Seconds between photos of an unknown person</label>
+              <input
+                id="unknown-photo-interval"
+                type="number"
+                min="5"
+                max="3600"
+                className="form-input"
+                value={settings.unknown_photo_interval_seconds ?? ''}
+                onChange={(e) => setSettings({ ...settings, unknown_photo_interval_seconds: e.target.value === '' ? null : Number(e.target.value) })}
+              />
+            </div>
+            <div className="form-group">
+              <label htmlFor="unknown-photos-per-day">Most photos of an unknown person a day, per camera</label>
+              <input
+                id="unknown-photos-per-day"
+                type="number"
+                min="1"
+                max="5000"
+                className="form-input"
+                value={settings.unknown_photos_per_day ?? ''}
+                onChange={(e) => setSettings({ ...settings, unknown_photos_per_day: e.target.value === '' ? null : Number(e.target.value) })}
+              />
+              <small>More photos make people easier to identify, but use more storage and slow clustering down.</small>
             </div>
             <button
               onClick={updateSettings}

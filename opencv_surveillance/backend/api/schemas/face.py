@@ -144,6 +144,12 @@ class FaceSettings(BaseModel):
         0.6, description="Recognition confidence threshold"
     )
     faces_folder: str = Field("faces", description="Directory for face images (managed by PathManager)")
+    unknown_photo_interval_seconds: Optional[int] = Field(
+        None, ge=5, le=3600,
+        description="Seconds between photos of a person nobody has identified")
+    unknown_photos_per_day: Optional[int] = Field(
+        None, ge=1, le=5000,
+        description="Photos a day of each unidentified person, on each camera")
 
 
 class UploadResponse(BaseModel):

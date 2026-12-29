@@ -1,0 +1,104 @@
+# Copyright (c) 2025-2026 Smart Industries LLC (Mikel Smart)
+# This file is part of OpenEye-OpenCV_Home_Security
+"""The photo limits survive a restart, follow a rename, and can be changed."""
+
+import contextlib
+import time
+from datetime import timedelta
+
+import pytest
+
+from backend.core import camera_manager
+from backend.core.capture_policy import CapturePolicy, CaptureSettings
+from backend.core.timeutil import utcnow
+from backend.database import crud, models
+
+
+class StillCamera(camera_manager.Camera):
+    get_frame = start = stop = lambda self: None
+
+
+@pytest.fixture
+def camera(db_session, monkeypatch):
+    monkeypatch.setattr(camera_manager, "get_db_context",
+                        lambda: contextlib.nullcontext(db_session))
+    cam = object.__new__(StillCamera)
+    cam.camera_id = "porch"
+    cam._capture_policy = CapturePolicy(CaptureSettings(unknown_photos_per_day=5))
+    cam._seeded_capture_history = set()
+    cam._person_confirmed = {}
+    return cam
+
+
+def photographed(db, minutes_ago, name="unknown1"):
+    for minutes in minutes_ago:
+        db.add(models.FaceDetectionEvent(
+            person_name=name, camera_id="porch", snapshot_path="/data/snapshots/x.jpg",
+            detected_at=utcnow() - timedelta(minutes=minutes)))
+    db.commit()
+
+
+def next_photo(cam, name="unknown1", at=None):
+    cam._seed_capture_history(name)
+    now = time.time() if at is None else at
+    for t in range(3):
+        decision = cam._capture_policy.evaluate(
+            {"name": name, "location": {}}, "porch", now=now + t)
+    return decision.capture
+
+
+def test_a_restart_remembers_the_photos_already_taken_today(camera, db_session):
+    photographed(db_session, [10, 20, 30, 40, 50])
+    assert next_photo(camera) is False
+
+
+def test_yesterdays_photos_do_not_count(camera, db_session):
+    photographed(db_session, [10, 20, 30, 40, 25 * 60])
+    assert next_photo(camera) is True
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "Asia/Tokyo"])
+def test_a_known_persons_day_is_right_in_any_time_zone(camera, db_session, monkeypatch, zone):
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        photographed(db_session, [20 * 60], name="Ana")
+        assert next_photo(camera, "Ana") is False
+        assert next_photo(camera, "Ana", at=time.time() + 5 * 3600) is True
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_naming_somebody_takes_effect_without_a_restart(camera, db_session, monkeypatch):
+    db_session.add(models.Person(name="Ana", origin="cluster"))
+    db_session.commit()
+    assert camera._is_person_confirmed("Ana") is False
+
+    db_session.query(models.Person).one().confirmed_at = utcnow()
+    db_session.commit()
+    real = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real() + 61)
+    assert camera._is_person_confirmed("Ana") is True
+
+
+def test_the_limits_can_be_changed_and_reach_running_cameras(
+        client, admin_auth_headers, camera, db_session, monkeypatch):
+    monkeypatch.setitem(camera_manager.manager.cameras, "porch", camera)
+    settings = client.get("/api/faces/settings", headers=admin_auth_headers).json()
+    assert (settings["unknown_photo_interval_seconds"], settings["unknown_photos_per_day"]) == (60, 200)
+
+    def save(**changes):
+        return client.put("/api/faces/settings", headers=admin_auth_headers,
+                          json={**settings, **changes})
+
+    saved = save(unknown_photo_interval_seconds=120, unknown_photos_per_day=50)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["unknown_photos_per_day"] == 50
+    assert camera._capture_policy.settings.unknown_photo_interval_seconds == 120
+    assert crud.get_typed_system_settings(db_session)["unknown_photos_per_day"] == 50
+
+    # An older client that does not send them leaves them alone.
+    assert client.put("/api/faces/settings", headers=admin_auth_headers,
+                      json={"detection_method": "hog"}).json()["unknown_photos_per_day"] == 50
+    assert save(unknown_photos_per_day=0).status_code == 422
