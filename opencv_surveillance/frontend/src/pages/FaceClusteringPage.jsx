@@ -11,6 +11,7 @@ import DeleteClusterModal from '../components/DeleteClusterModal';
 import { Button, TextField, Switch } from '../components/universal';
 import './FaceClusteringPage.css';
 import { logger } from '../utils/logger';
+import { describeApiError } from '../utils/apiError';
 
 /**
  * Face Clustering Page
@@ -53,6 +54,8 @@ const FaceClusteringPage = () => {
     is_running: false
   });
   const [schedulerLoading, setSchedulerLoading] = useState(false);
+  const [schedule, setSchedule] = useState({ interval_minutes: 60, min_faces_threshold: 10 });
+  const [scheduleError, setScheduleError] = useState(null);
 
   // Load clusters and statistics
   useEffect(() => {
@@ -70,6 +73,10 @@ const FaceClusteringPage = () => {
         min_faces_threshold: status.min_faces_threshold ?? 10,
         is_running: status.is_running ?? false
       });
+      setSchedule({
+        interval_minutes: status.interval_minutes ?? 60,
+        min_faces_threshold: status.min_faces_threshold ?? 10
+      });
     } catch (err) {
       logger.error('Failed to load scheduler settings:', err);
     }
@@ -84,6 +91,27 @@ const FaceClusteringPage = () => {
     } catch (err) {
       logger.error('Failed to update scheduler settings:', err);
       alert('Failed to update auto-clustering setting');
+    } finally {
+      setSchedulerLoading(false);
+    }
+  };
+
+  const handleSaveSchedule = async () => {
+    try {
+      setSchedulerLoading(true);
+      setScheduleError(null);
+      const { settings } = await clusteringService.updateSchedulerSettings({
+        interval_minutes: Number(schedule.interval_minutes),
+        min_faces_threshold: Number(schedule.min_faces_threshold)
+      });
+      setSchedulerSettings(prev => ({
+        ...prev,
+        interval_minutes: settings.interval_minutes,
+        min_faces_threshold: settings.min_faces_threshold
+      }));
+    } catch (err) {
+      logger.error('Failed to save the clustering schedule:', err);
+      setScheduleError(describeApiError(err));
     } finally {
       setSchedulerLoading(false);
     }
@@ -206,7 +234,7 @@ const FaceClusteringPage = () => {
       await loadData();
     } catch (err) {
       logger.error('Error clustering faces:', err);
-      setError('Failed to cluster faces. Please try again.');
+      setError(describeApiError(err, 'Failed to cluster faces. Please try again.'));
     } finally {
       setClustering(false);
     }
@@ -399,7 +427,10 @@ const FaceClusteringPage = () => {
         <div className="toggle-row">
           <div className="toggle-info">
             <h3>Auto-Clustering</h3>
-            <p>Automatically group similar faces every {schedulerSettings.interval_minutes} minutes when {schedulerSettings.min_faces_threshold}+ faces are detected</p>
+            <p>
+              Checks every {schedulerSettings.interval_minutes} minutes and groups similar faces
+              once {schedulerSettings.min_faces_threshold} new ones are waiting, or one has waited a day
+            </p>
           </div>
           <Switch
             checked={schedulerSettings.auto_cluster_enabled}
@@ -408,6 +439,28 @@ const FaceClusteringPage = () => {
             label={schedulerSettings.auto_cluster_enabled ? 'Enabled' : 'Disabled'}
           />
         </div>
+        <div className="params-grid schedule-inputs">
+          <TextField
+            type="number"
+            label="Minutes between checks"
+            helperText="5 to 1440. Longer uses less of the computer"
+            value={schedule.interval_minutes}
+            onChange={(e) => setSchedule(prev => ({ ...prev, interval_minutes: e.target.value }))}
+            fullWidth
+          />
+          <TextField
+            type="number"
+            label="New faces needed"
+            helperText="2 to 1000"
+            value={schedule.min_faces_threshold}
+            onChange={(e) => setSchedule(prev => ({ ...prev, min_faces_threshold: e.target.value }))}
+            fullWidth
+          />
+          <Button variant="secondary" onClick={handleSaveSchedule} disabled={schedulerLoading}>
+            Save schedule
+          </Button>
+        </div>
+        {scheduleError && <p className="schedule-error" role="alert">Not saved: {scheduleError}</p>}
         {schedulerSettings.is_running && (
           <div className="scheduler-status">
             <span className="status-indicator active"></span>

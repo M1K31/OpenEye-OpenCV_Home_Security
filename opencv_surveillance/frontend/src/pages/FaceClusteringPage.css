@@ -80,6 +80,16 @@
   margin-bottom: 1.5rem;
 }
 
+.schedule-inputs {
+  margin-top: 1.5rem;
+  align-items: start;
+}
+
+.schedule-error {
+  margin: 0.75rem 0 0;
+  color: var(--color-error);
+}
+
 .toggle-row {
   display: flex;
   justify-content: space-between;

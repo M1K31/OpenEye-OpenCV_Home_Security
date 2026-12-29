@@ -8,7 +8,7 @@ import logging
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 
 from backend.database.session import get_db
 from backend.core.performance import paginate, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
@@ -30,7 +30,7 @@ from backend.api.schemas.clustering import (
     BulkFaceReviewRequest,
     BulkFaceReviewResponse,
 )
-from backend.core.face_clustering import FaceClusteringService
+from backend.core.face_clustering import ClusteringBusy, FaceClusteringService
 from backend.core.auth import get_current_active_user
 from backend.database.models import User, FaceCluster, FaceDetectionEvent
 
@@ -168,7 +168,9 @@ def cluster_unknown_faces(
         
         result = service.cluster_unknown_faces(db, recalculate=request.recalculate)
         return ClusteringResponse(**result)
-        
+
+    except ClusteringBusy as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except Exception as e:
         logger.error(f"Error clustering faces: {e}")
         raise HTTPException(
@@ -495,7 +497,7 @@ def get_clustering_statistics(
     current_user = Depends(get_current_active_user)
 ):
     """
-    Get clustering statistics (cached for 3 minutes)
+    Get clustering statistics
 
     Returns comprehensive statistics about face clustering.
 
@@ -506,25 +508,12 @@ def get_clustering_statistics(
     - Clustered vs unclustered faces
     - Clustering rate (percentage)
 
-    **Performance**: Results are cached for 3 minutes
-
     **Use Case:**
     Monitor the effectiveness of face clustering and track
     how many unknown faces have been organized into clusters.
     """
     try:
-        from backend.core.performance import timed_lru_cache
-
-        @timed_lru_cache(seconds=180, maxsize=4)
-        def _get_cached_cluster_stats():
-            """Cached helper to reduce database load"""
-            service = FaceClusteringService()
-            # FIXED: Use context manager to prevent session leak (v3.6.0.1)
-            from backend.database.utils import get_db_context
-            with get_db_context() as db_local:
-                return service.get_statistics(db_local)
-
-        stats = _get_cached_cluster_stats()
+        stats = FaceClusteringService().get_statistics(db)
         return ClusterStatistics(**stats)
 
     except Exception as e:
@@ -571,6 +560,8 @@ async def trigger_manual_clustering(current_user = Depends(get_current_active_us
         scheduler = get_clustering_scheduler()
         result = await scheduler.trigger_manual_clustering()
         return result
+    except ClusteringBusy as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except Exception as e:
         logger.error(f"Error triggering manual clustering: {e}")
         raise HTTPException(
@@ -581,9 +572,10 @@ async def trigger_manual_clustering(current_user = Depends(get_current_active_us
 
 @router.post("/scheduler/settings")
 def update_scheduler_settings(
-    auto_enabled: bool = None,
-    interval_minutes: int = None,
-    min_faces_threshold: int = None,
+    auto_enabled: Optional[bool] = None,
+    interval_minutes: Optional[int] = Query(None, ge=5, le=1440),
+    min_faces_threshold: Optional[int] = Query(None, ge=2, le=1000),
+    db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user)
 ):
     """
@@ -592,7 +584,9 @@ def update_scheduler_settings(
     Allows configuration of automatic clustering behavior including:
     - Enable/disable auto-clustering
     - Set interval between runs
-    - Set minimum faces threshold
+    - Set how many new faces start a run
+
+    The settings are kept across restarts.
     """
     try:
         scheduler = get_clustering_scheduler()
@@ -601,6 +595,7 @@ def update_scheduler_settings(
             interval_minutes=interval_minutes,
             min_faces_threshold=min_faces_threshold,
         )
+        scheduler.save_settings(db)
         return {"success": True, "settings": scheduler.get_statistics()}
     except Exception as e:
         logger.error(f"Error updating scheduler settings: {e}")

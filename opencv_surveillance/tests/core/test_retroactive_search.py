@@ -1,0 +1,128 @@
+# Copyright (c) 2025-2026 Smart Industries LLC (Mikel Smart)
+# This file is part of OpenEye-OpenCV_Home_Security
+"""
+Searching past faces for people who are now known.
+
+Stored encodings are base64 text. Both searches read them as raw bytes, so every
+face failed and nothing was ever found.
+"""
+
+import asyncio
+import contextlib
+import threading
+from datetime import timedelta
+
+import numpy as np
+import pytest
+
+from backend.core import scheduled_tasks
+from backend.core.face_clustering import FaceClusteringService
+from backend.core.timeutil import utcnow
+from backend.database import models
+from tests.api.test_people_from_a_cluster import recogniser  # noqa: F401 (fixture)
+
+Face = models.FaceDetectionEvent
+ENCODE = FaceClusteringService().encode_face_encoding
+
+
+def face_like(value):
+    encoding = np.zeros(128)
+    encoding[0] = value
+    return encoding
+
+
+@pytest.fixture
+def known(recogniser, monkeypatch):  # noqa: F811
+    recogniser.known_face_names[:] = ["Ana", "Ben"]
+    recogniser.known_face_encodings[:] = [face_like(0.0), face_like(5.0)]
+    monkeypatch.setattr(recogniser, "load_encodings", lambda: None, raising=False)
+    return recogniser
+
+
+def add(db, value, name="Unknown", hours_ago=1, **extra):
+    row = Face(person_name=name, camera_id="porch", confidence=0.5,
+               face_encoding=ENCODE(face_like(value)),
+               detected_at=utcnow() - timedelta(hours=hours_ago), **extra)
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def name_of(db, face_id):
+    db.expire_all()
+    return db.get(Face, face_id).person_name
+
+
+@pytest.fixture
+def search(client, admin_auth_headers):
+    def call(name, expect=200, **body):
+        response = client.post(f"/api/scheduled-tasks/search-person/{name}",
+                               headers=admin_auth_headers, json=body)
+        assert response.status_code == expect, response.text
+        return response.json().get("result")
+    return call
+
+
+def test_searching_for_a_person_finds_their_past_faces(known, search, db_session):
+    db_session.add(models.Person(name="Ana", origin="user"))
+    ana, stranger = add(db_session, 0.2), add(db_session, 2.5)
+    result = search("Ana")
+    assert (result["matches_found"], result["errors"]) == (1, 0)
+    assert name_of(db_session, ana) == "Ana"
+    assert db_session.get(Face, ana).person_id is not None
+    assert db_session.get(Face, ana).confidence == pytest.approx(0.8)
+    assert name_of(db_session, stranger) == "Unknown"
+
+
+def test_the_strictness_is_respected(known, search, db_session):
+    face = add(db_session, 0.45)
+    assert search("Ana", tolerance=0.4)["matches_found"] == 0
+    assert search("Ana", tolerance=0.5)["matches_found"] == 1
+    assert name_of(db_session, face) == "Ana"
+
+
+def test_a_face_nearer_somebody_else_is_not_taken(known, search, db_session):
+    known.known_face_encodings[1] = face_like(0.3)
+    face = add(db_session, 0.3)
+    assert search("Ana")["matches_found"] == 0
+    assert name_of(db_session, face) == "Unknown"
+
+
+def test_only_the_hours_asked_for_are_searched(known, search, db_session):
+    add(db_session, 0.0, hours_ago=5)
+    assert search("Ana", hours_back=4)["events_searched"] == 0
+    assert search("Ana", hours_back=6)["events_searched"] == 1
+
+
+def test_an_untrained_person_cannot_be_searched_for(known, search):
+    search("Nobody", expect=404)
+
+
+def run_task(db_session, monkeypatch, **config):
+    monkeypatch.setattr(scheduled_tasks, "get_db_context",
+                        lambda: contextlib.nullcontext(db_session))
+    manager = scheduled_tasks.ScheduledTasksManager()
+    return asyncio.run(manager.search_past_faces(config))
+
+
+def test_the_scheduled_search_leaves_names_people_chose(known, db_session, monkeypatch):
+    cluster = models.FaceCluster(label="unknown1", face_count=1)
+    db_session.add(cluster)
+    db_session.commit()
+    chosen = add(db_session, 0.0, name="Ben")
+    grouped = add(db_session, 0.0, name="unknown1", cluster_id=cluster.id)
+    unknown = add(db_session, 5.1)
+    result = run_task(db_session, monkeypatch, search_unknown_only=False)
+    assert name_of(db_session, chosen) == "Ben"
+    assert name_of(db_session, grouped) == "unknown1"
+    assert name_of(db_session, unknown) == "Ben"
+    assert result["new_identifications"] == {"Ben": 1}
+    assert result["errors"] == 0
+
+
+def test_the_scheduled_search_does_not_hold_up_the_app(known, db_session, monkeypatch):
+    threads = []
+    monkeypatch.setattr(known, "load_encodings",
+                        lambda: threads.append(threading.current_thread()), raising=False)
+    run_task(db_session, monkeypatch)
+    assert threads and threads[0] is not threading.main_thread()

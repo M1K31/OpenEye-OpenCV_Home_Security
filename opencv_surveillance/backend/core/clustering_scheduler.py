@@ -10,12 +10,27 @@ import asyncio
 import os
 from datetime import datetime, timedelta
 from typing import Optional
-from backend.database.session import SessionLocal
+
+from sqlalchemy import func
+
+from backend.core.face_clustering import (
+    ClusteringBusy, FaceClusteringService, clustering_run)
+from backend.core.timeutil import utcnow
+from backend.database import crud
+from backend.database.models import FaceDetectionEvent, Person
 from backend.database.utils import get_db_context
-from backend.database.models import FaceDetectionEvent
-from backend.core.face_clustering import FaceClusteringService
 
 logger = logging.getLogger(__name__)
+
+# The stored name of each setting the user can change, and its type.
+STORED_SETTINGS = {
+    "auto_cluster_enabled": ("clustering_auto_enabled", "boolean"),
+    "interval_minutes": ("clustering_interval_minutes", "int"),
+    "min_faces_threshold": ("clustering_min_new_faces", "int"),
+}
+
+# Too few new faces for a run are grouped anyway once one has waited this long.
+LONGEST_WAIT = timedelta(days=1)
 
 
 class ClusteringScheduler:
@@ -42,7 +57,7 @@ class ClusteringScheduler:
         Args:
             auto_cluster_enabled: Enable automatic clustering
             auto_cluster_interval_minutes: Minutes between clustering runs
-            min_faces_threshold: Minimum faces (known + unknown) to trigger clustering
+            min_faces_threshold: New faces needed since the last run to trigger clustering
             eps: DBSCAN epsilon parameter
             min_samples: DBSCAN min_samples parameter
             auto_export_enabled: Automatically export clusters that hit threshold
@@ -76,6 +91,11 @@ class ClusteringScheduler:
             self.window_start_hour, self.window_end_hour = 2, 4
 
         self.last_run_time: Optional[datetime] = None
+        self._last_check: Optional[datetime] = None
+        # Faces the last run looked at and could not match to anybody.
+        self._left_over: set = set()
+        # The newest photo of a confirmed person their profile already includes.
+        self._refreshed_to: Optional[int] = None
         self.is_running = False
         self.task: Optional[asyncio.Task] = None
 
@@ -95,6 +115,7 @@ class ClusteringScheduler:
             logger.warning("Clustering scheduler is already running")
             return
 
+        self._load_settings()
         self.is_running = True
         self.task = asyncio.create_task(self._run_scheduler())
         logger.info(
@@ -117,21 +138,21 @@ class ClusteringScheduler:
         """Main scheduler loop"""
         while self.is_running:
             try:
-                # Check if clustering should run
-                if await self._should_run_clustering():
-                    logger.info("Auto-clustering triggered")
-                    await self._run_clustering()
-
-                # In window mode, poll every ~10 min so the window start is caught
-                # promptly; in interval mode, sleep the full configured interval.
-                poll_seconds = 600 if self.schedule_mode == "window" else self.interval_minutes * 60
-                await asyncio.sleep(poll_seconds)
-
+                await self.check()
             except asyncio.CancelledError:
                 break
-            except Exception as e:
-                logger.error(f"Error in clustering scheduler: {e}")
-                await asyncio.sleep(60)  # Wait 1 minute before retrying
+            except Exception:
+                logger.exception("Error in clustering scheduler")
+            await asyncio.sleep(60)
+
+    async def check(self, now: Optional[datetime] = None) -> None:
+        """If a check is due, group new faces when there are enough of them."""
+        now = now or datetime.now()
+        if self._is_due(now):
+            self._last_check = now
+            # Grouping and training take seconds to minutes. On the event loop
+            # that would stall every request and live view.
+            await asyncio.to_thread(self._check_faces, now)
 
     def _in_window(self, now: datetime) -> bool:
         """True if `now` is inside the configured low-traffic window."""
@@ -148,124 +169,128 @@ class ClusteringScheduler:
             start -= timedelta(days=1)  # past midnight → window opened yesterday
         return start
 
-    async def _should_run_clustering(self) -> bool:
-        """
-        Check if clustering should run based on configured rules
-
-        Returns:
-            True if clustering should run
-        """
+    def _is_due(self, now: datetime) -> bool:
         if not self.auto_cluster_enabled:
             return False
-
-        now = datetime.now()
         if self.schedule_mode == "window":
-            # Only run inside the low-traffic window, at most once per window/day.
+            # Inside the low-traffic window, at most one run per window.
             if not self._in_window(now):
                 return False
             if self.last_run_time and self.last_run_time >= self._current_window_start(now):
                 return False
+            gap = timedelta(minutes=10)
         else:
-            # Interval mode: run only once enough time has passed.
-            if self.last_run_time:
-                if (now - self.last_run_time) < timedelta(minutes=self.interval_minutes):
-                    return False
+            gap = timedelta(minutes=self.interval_minutes)
+        return self._last_check is None or now - self._last_check >= gap
 
-        # Check if there are enough faces (known + unknown) to cluster
-        # FIXED: Use context manager to prevent session leak (v3.6.0.1)
+    def _check_faces(self, now: datetime) -> None:
         with get_db_context() as db:
-            # Count unknown faces
-            unknown_count = (
-                db.query(FaceDetectionEvent)
-                .filter(
-                    FaceDetectionEvent.person_name == "Unknown",
-                    FaceDetectionEvent.face_encoding.isnot(None),
-                    FaceDetectionEvent.cluster_id.is_(None),
-                )
-                .count()
-            )
-            
-            # Count known faces if clustering enabled
-            known_count = 0
-            if self.cluster_known_faces:
-                known_count = (
-                    db.query(FaceDetectionEvent)
-                    .filter(
-                        FaceDetectionEvent.person_name != "Unknown",
-                        FaceDetectionEvent.face_encoding.isnot(None),
-                        FaceDetectionEvent.cluster_id.is_(None),
-                    )
-                    .count()
-                )
-            
-            total_count = unknown_count + known_count
-            logger.debug(f"Unclustered faces: {unknown_count} unknown, {known_count} known (total: {total_count})")
-            return total_count >= self.min_faces_threshold
+            service = self._service()
+            try:
+                if self._enough_new_faces(service.faces_waiting(db)):
+                    logger.info("Auto-clustering triggered")
+                    self._cluster(db, service, now)
+                elif self._newest_known_photo(db) != self._refreshed_to:
+                    with clustering_run():
+                        self._refreshed_to = self._newest_known_photo(db)
+                        service.refresh_people(db)
+            except ClusteringBusy:
+                logger.info("Skipped a scheduled check: faces are already being grouped")
+            except Exception:
+                db.rollback()
+                logger.exception("Auto-clustering failed")
 
-    async def _run_clustering(self):
-        """Run the clustering algorithm"""
-        # FIXED: Use context manager to prevent session leak (v3.6.0.1)
+    def _enough_new_faces(self, waiting: dict) -> bool:
+        """
+        Faces the last run already failed to match do not count: comparing the
+        same ones again would give the same answer.
+        """
+        new = [seen for face_id, seen in waiting.items() if face_id not in self._left_over]
+        logger.debug("%s faces waiting for a cluster, %s of them new", len(waiting), len(new))
+        return (len(new) >= self.min_faces_threshold
+                or any(seen <= utcnow() - LONGEST_WAIT for seen in new))
+
+    @staticmethod
+    def _newest_known_photo(db) -> Optional[int]:
+        return db.query(func.max(FaceDetectionEvent.id)).filter(
+            FaceDetectionEvent.snapshot_path.isnot(None),
+            FaceDetectionEvent.person_name.in_(db.query(Person.name)),
+        ).scalar()
+
+    def _service(self) -> FaceClusteringService:
+        return FaceClusteringService(
+            eps=self.eps,
+            min_samples=self.min_samples,
+            auto_export_enabled=self.auto_export_enabled,
+            auto_export_threshold=self.auto_export_threshold,
+            auto_train_enabled=self.auto_train_enabled,
+            auto_name_enabled=self.auto_name_enabled,
+            cluster_known_faces=self.cluster_known_faces,
+        )
+
+    def _cluster(self, db, service: FaceClusteringService, now: datetime) -> dict:
+        """One clustering run, counted in the statistics."""
+        newest = self._newest_known_photo(db)
         try:
-            with get_db_context() as db:
-                self.statistics["total_runs"] += 1
-                self.last_run_time = datetime.now()
-
-                # Run clustering with enhanced features
-                service = FaceClusteringService(
-                    eps=self.eps,
-                    min_samples=self.min_samples,
-                    auto_export_enabled=self.auto_export_enabled,
-                    auto_export_threshold=self.auto_export_threshold,
-                    auto_train_enabled=self.auto_train_enabled,
-                    auto_name_enabled=self.auto_name_enabled,
-                    cluster_known_faces=self.cluster_known_faces
-                )
-                result = service.cluster_unknown_faces(db, recalculate=False)
-
-                # Update statistics
-                self.statistics["successful_runs"] += 1
-                self.statistics["total_clusters_created"] += result.get("clusters_created", 0)
-                self.statistics["total_faces_clustered"] += result.get("faces_clustered", 0)
-                self.statistics["last_run_time"] = self.last_run_time.isoformat()
-                self.statistics["last_run_success"] = True
-
-                logger.info(
-                    f"Auto-clustering complete: {result.get('clusters_created', 0)} clusters, "
-                    f"{result.get('faces_clustered', 0)} faces clustered"
-                )
-
-        except Exception as e:
+            result = service.cluster_unknown_faces(db, recalculate=False)
+        except ClusteringBusy:
+            raise
+        except Exception:
+            self.statistics["total_runs"] += 1
             self.statistics["failed_runs"] += 1
             self.statistics["last_run_success"] = False
-            logger.error(f"Auto-clustering failed: {e}")
+            raise
+
+        self.last_run_time = self._last_check = now
+        self._left_over = set(service.faces_waiting(db))
+        self._refreshed_to = newest
+        self.statistics["total_runs"] += 1
+        self.statistics["successful_runs"] += 1
+        self.statistics["total_clusters_created"] += result.get("clusters_created", 0)
+        self.statistics["total_faces_clustered"] += result.get("faces_clustered", 0)
+        self.statistics["last_run_time"] = now.isoformat()
+        self.statistics["last_run_success"] = True
+        logger.info("Clustering complete: %s clusters, %s faces clustered",
+                    result.get("clusters_created", 0), result.get("faces_clustered", 0))
+        return result
 
     async def trigger_manual_clustering(self) -> dict:
         """
-        Manually trigger clustering (bypasses interval check)
+        Group faces now, whatever the schedule says.
 
         Returns:
             Clustering results
+
+        Raises:
+            ClusteringBusy: another run has not finished
         """
-        # FIXED: Use context manager to prevent session leak (v3.6.0.1)
+        def run():
+            with get_db_context() as db:
+                try:
+                    return self._cluster(db, self._service(), datetime.now())
+                except ClusteringBusy as e:
+                    busy = e  # raised below: it is an answer, not a database error
+            raise busy
+
+        return await asyncio.to_thread(run)
+
+    def _load_settings(self) -> None:
+        """Apply the schedule the user saved."""
         with get_db_context() as db:
-            service = FaceClusteringService(
-                eps=self.eps,
-                min_samples=self.min_samples,
-                auto_export_enabled=self.auto_export_enabled,
-                auto_export_threshold=self.auto_export_threshold,
-                auto_train_enabled=self.auto_train_enabled,
-                auto_name_enabled=self.auto_name_enabled,
-                cluster_known_faces=self.cluster_known_faces
-            )
-            result = service.cluster_unknown_faces(db, recalculate=False)
+            stored = crud.get_typed_system_settings(db)
+        for name, (key, _) in STORED_SETTINGS.items():
+            value = stored.get(key)
+            if value is None:
+                continue
+            if type(value) is not type(getattr(self, name)):
+                logger.error("Ignoring the stored %s: %r is not usable", key, value)
+                continue
+            self.update_settings(**{name: value})
 
-            self.last_run_time = datetime.now()
-            self.statistics["total_runs"] += 1
-            self.statistics["successful_runs"] += 1
-            self.statistics["total_clusters_created"] += result.get("clusters_created", 0)
-            self.statistics["total_faces_clustered"] += result.get("faces_clustered", 0)
-
-            return result
+    def save_settings(self, db) -> None:
+        """Keep the schedule for the next start."""
+        for name, (key, kind) in STORED_SETTINGS.items():
+            crud.set_system_setting(db, key, str(getattr(self, name)), kind)
 
     def get_statistics(self) -> dict:
         """Get scheduler statistics"""
@@ -312,7 +337,7 @@ class ClusteringScheduler:
         if cluster_known_faces is not None:
             self.cluster_known_faces = cluster_known_faces
 
-        logger.info(f"Clustering scheduler settings updated")
+        logger.info("Clustering scheduler settings updated")
 
 
 # Global instance

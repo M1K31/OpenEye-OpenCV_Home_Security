@@ -8,6 +8,9 @@ Implements AI-powered clustering to group similar unknown faces
 import logging
 import base64
 import json
+import threading
+from contextlib import contextmanager
+
 import numpy as np
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime
@@ -19,6 +22,23 @@ from backend.core.person_names import AUTO_UNKNOWN_NAME, is_unnamed as _is_unnam
 from backend.database.models import FaceDetectionEvent, FaceCluster
 
 logger = logging.getLogger(__name__)
+
+_run_lock = threading.Lock()
+
+
+class ClusteringBusy(RuntimeError):
+    """Faces are already being grouped."""
+
+
+@contextmanager
+def clustering_run():
+    """Hold the one clustering run allowed at a time, or raise ClusteringBusy."""
+    if not _run_lock.acquire(blocking=False):
+        raise ClusteringBusy("Faces are already being grouped. Try again in a moment.")
+    try:
+        yield
+    finally:
+        _run_lock.release()
 
 def _resolve_snapshot_path(stored: Optional[str]) -> Optional[str]:
     """
@@ -160,6 +180,28 @@ class FaceClusteringService:
         """
         return np.linalg.norm(encoding1 - encoding2)
 
+    @staticmethod
+    def _confirmed_people(db: Session) -> set:
+        from backend.database.models import Person
+
+        return {p.name for p in db.query(Person).all() if p.is_confirmed and p.name}
+
+    @staticmethod
+    def _waiting_for_a_cluster() -> tuple:
+        return (FaceDetectionEvent.face_encoding.isnot(None),
+                FaceDetectionEvent.cluster_id.is_(None))
+
+    def faces_waiting(self, db: Session) -> Dict[int, datetime]:
+        """When each face the next run would look at was detected, by face id."""
+        query = db.query(FaceDetectionEvent.id, FaceDetectionEvent.detected_at).filter(
+            *self._waiting_for_a_cluster())
+        if self.cluster_known_faces:
+            query = query.filter(
+                FaceDetectionEvent.person_name.notin_(self._confirmed_people(db)))
+        else:
+            query = query.filter(FaceDetectionEvent.person_name == "Unknown")
+        return {face_id: detected_at for face_id, detected_at in query}
+
     def get_unknown_faces(self, db: Session, limit: Optional[int] = None) -> List[FaceDetectionEvent]:
         """
         Get all face detections where person_name is 'Unknown' and no cluster assigned
@@ -172,12 +214,7 @@ class FaceClusteringService:
             List of unknown face detection events
         """
         query = db.query(FaceDetectionEvent).filter(
-            and_(
-                FaceDetectionEvent.person_name == "Unknown",
-                FaceDetectionEvent.face_encoding.isnot(None),
-                FaceDetectionEvent.cluster_id.is_(None)
-            )
-        )
+            *self._waiting_for_a_cluster(), FaceDetectionEvent.person_name == "Unknown")
         
         if limit:
             query = query.limit(limit)
@@ -215,23 +252,12 @@ class FaceClusteringService:
         # ARE still clustered: that is exactly the work clustering is for.
         known_faces = []
         if self.cluster_known_faces:
-            from backend.database.models import Person
-
-            confirmed = {
-                p.name for p in db.query(Person).all()
-                if p.is_confirmed and p.name
-            }
-
+            confirmed = self._confirmed_people(db)
             query = db.query(FaceDetectionEvent).filter(
-                and_(
-                    FaceDetectionEvent.person_name != "Unknown",
-                    FaceDetectionEvent.face_encoding.isnot(None),
-                    FaceDetectionEvent.cluster_id.is_(None)
-                )
+                *self._waiting_for_a_cluster(),
+                FaceDetectionEvent.person_name != "Unknown",
+                FaceDetectionEvent.person_name.notin_(confirmed),
             )
-            if confirmed:
-                query = query.filter(
-                    FaceDetectionEvent.person_name.notin_(confirmed))
             if limit:
                 query = query.limit(limit)
             known_faces = query.all()
@@ -786,7 +812,34 @@ class FaceClusteringService:
             
         Returns:
             Dictionary with clustering statistics
+
+        Raises:
+            ClusteringBusy: another run has not finished
         """
+        with clustering_run():
+            result = self._cluster_faces(db, recalculate)
+            self.refresh_people(db)
+            return result
+
+    @staticmethod
+    def refresh_people(db: Session) -> None:
+        """
+        Bring confirmed people's profiles up to date.
+
+        They are excluded from clustering, so this is done from their own
+        detections, never from resemblance to anyone else. Without it the daily
+        refresh capture would never reach the recogniser.
+        """
+        from backend.core.person_reassignment import refresh_confirmed_people
+
+        try:
+            refreshed = refresh_confirmed_people(db)
+            if refreshed:
+                logger.info("Refreshed %s confirmed profile(s)", len(refreshed))
+        except Exception:
+            logger.exception("Could not refresh confirmed people")
+
+    def _cluster_faces(self, db: Session, recalculate: bool) -> Dict:
         logger.info("Starting face clustering process...")
         start_time = datetime.now()
 
@@ -1119,18 +1172,6 @@ class FaceClusteringService:
         
         db.commit()
         
-        # Confirmed people are excluded from clustering, so their profiles are
-        # refreshed here instead — from their own detections, never from
-        # resemblance to anyone else. Without this the daily refresh capture
-        # would never reach the recogniser.
-        try:
-            from backend.core.person_reassignment import refresh_confirmed_people
-            refreshed = refresh_confirmed_people(db)
-            if refreshed:
-                logger.info("Refreshed %s confirmed profile(s)", len(refreshed))
-        except Exception as e:
-            logger.error("Could not refresh confirmed people: %s", e)
-
         clustering_time = (datetime.now() - start_time).total_seconds()
         
         # Update statistics
@@ -1711,17 +1752,18 @@ class FaceClusteringService:
         ).count()
         unidentified_clusters = total_clusters - identified_clusters
         
-        total_unknown = db.query(FaceDetectionEvent).filter(
-            FaceDetectionEvent.person_name == "Unknown"
-        ).count()
-        
-        clustered = db.query(FaceDetectionEvent).filter(
-            and_(
-                FaceDetectionEvent.person_name == "Unknown",
-                FaceDetectionEvent.cluster_id.isnot(None)
-            )
-        ).count()
-        
+        # Everyone nobody has named, which includes the unknownN that grouping
+        # itself writes.
+        total_unknown = clustered = 0
+        for name, total, in_cluster in db.query(
+                FaceDetectionEvent.person_name, func.count(FaceDetectionEvent.id),
+                func.count(FaceDetectionEvent.cluster_id),
+        ).filter(FaceDetectionEvent.person_name.like("unknown%")
+                 ).group_by(FaceDetectionEvent.person_name):
+            if _is_unnamed(name):
+                total_unknown += total
+                clustered += in_cluster
+
         unclustered = total_unknown - clustered
         
         return {

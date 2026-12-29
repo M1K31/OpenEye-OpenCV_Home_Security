@@ -8,6 +8,7 @@ Manages scheduled events like model retraining, retroactive face search, and cle
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 from datetime import time
 
 from backend.core.scheduled_tasks import (
@@ -17,6 +18,7 @@ from backend.core.scheduled_tasks import (
 )
 from backend.core.auth import get_current_active_user
 from backend.database.models import User
+from backend.database.session import get_db
 
 router = APIRouter()
 
@@ -44,7 +46,6 @@ class TaskResponse(BaseModel):
 class RetroactiveSearchRequest(BaseModel):
     """Request model for manual retroactive search"""
     person_name: Optional[str] = None  # Search for specific person
-    search_unknown_only: bool = True  # Default to unknown only for safety
     hours_back: int = 168  # Default 1 week
     max_events: int = 5000
     tolerance: float = 0.5  # Confidence threshold (0.3=strict, 0.6=normal, 0.8=lenient)
@@ -148,30 +149,15 @@ async def manual_retroactive_search(
 
     Parameters:
     - person_name: Optional - search for a specific person only
-    - search_unknown_only: If true, only search events marked as "Unknown"
     - hours_back: How many hours back to search
     - max_events: Maximum number of events to process
     - tolerance: Confidence threshold (0.3=strict, 0.6=normal)
     """
     manager = get_scheduled_tasks_manager()
 
-    config = {
-        "search_unknown_only": request.search_unknown_only,
-        "hours_back": request.hours_back,
-        "max_events": request.max_events,
-        "tolerance": request.tolerance
-    }
-
-    if request.person_name:
-        config["filter_person"] = request.person_name
-
-    # Temporarily update the task config and run
-    manager.update_task(
-        task_type=TaskType.RETROACTIVE_SEARCH,
-        config=config
-    )
-
-    result = await manager.trigger_task(TaskType.RETROACTIVE_SEARCH)
+    # Run directly rather than through the scheduled task, whose own settings
+    # a one-off search must not change.
+    result = await manager.search_past_faces(request.model_dump())
 
     return {
         "message": "Retroactive search completed",
@@ -187,9 +173,10 @@ class PersonSearchRequest(BaseModel):
 
 
 @router.post("/search-person/{person_name}")
-async def search_for_person(
+def search_for_person(
     person_name: str,
     request: PersonSearchRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -214,15 +201,7 @@ async def search_for_person(
     - max_events: Maximum events to process
     """
     from backend.core.face_recognition import get_face_manager
-    from backend.database.session import get_db
-    from backend.database.models import FaceDetectionEvent
-    from backend.database.utils import get_db_context
-    from datetime import datetime, timedelta
-    import numpy as np
-    import face_recognition
-    import logging
-
-    logger = logging.getLogger(__name__)
+    from backend.core.retroactive_search import name_past_faces
 
     # Validate tolerance range
     if not 0.1 <= request.tolerance <= 0.9:
@@ -231,98 +210,29 @@ async def search_for_person(
             detail="Tolerance must be between 0.1 and 0.9"
         )
 
-    result = {
-        "person_name": person_name,
-        "tolerance": request.tolerance,
-        "events_searched": 0,
-        "events_updated": 0,
-        "matches_found": 0,
-        "already_identified": 0,
-        "errors": 0
-    }
-
-    # Get face manager and check if person exists
     face_manager = get_face_manager()
     face_manager.load_encodings()
-
-    # Find encodings for this specific person
-    person_indices = [
-        i for i, name in enumerate(face_manager.known_face_names)
-        if name == person_name
-    ]
-
-    if not person_indices:
+    trained = face_manager.known_face_names.count(person_name)
+    if not trained:
         raise HTTPException(
             status_code=404,
             detail=f"Person '{person_name}' not found or has no trained face encodings. Please add photos and train first."
         )
 
-    person_encodings = [face_manager.known_face_encodings[i] for i in person_indices]
-    result["person_encodings_count"] = len(person_encodings)
-
-    with get_db_context() as db:
-        # Query past events
-        cutoff_time = datetime.now() - timedelta(hours=request.hours_back)
-
-        events = db.query(FaceDetectionEvent).filter(
-            FaceDetectionEvent.detected_at >= cutoff_time,
-            FaceDetectionEvent.face_encoding.isnot(None),
-            FaceDetectionEvent.person_name == "Unknown"  # Only search unknowns
-        ).order_by(
-            FaceDetectionEvent.detected_at.desc()
-        ).limit(request.max_events).all()
-
-        result["events_searched"] = len(events)
-
-        for event in events:
-            try:
-                if not event.face_encoding:
-                    continue
-
-                # Decode stored encoding
-                encoding = np.frombuffer(event.face_encoding, dtype=np.float64)
-
-                if len(encoding) != 128:
-                    continue
-
-                # Compare with this person's encodings using custom tolerance
-                matches = face_recognition.compare_faces(
-                    person_encodings,
-                    encoding,
-                    tolerance=request.tolerance
-                )
-
-                if True in matches:
-                    # Calculate confidence from best match
-                    face_distances = face_recognition.face_distance(
-                        person_encodings,
-                        encoding
-                    )
-                    best_distance = min(face_distances)
-                    confidence = float(1 - best_distance)
-
-                    result["matches_found"] += 1
-
-                    # Update the event
-                    event.person_name = person_name
-                    event.confidence = confidence
-                    result["events_updated"] += 1
-
-                    logger.info(
-                        f"Retroactive match: event {event.id} -> {person_name} "
-                        f"(confidence: {confidence:.2%})"
-                    )
-
-            except Exception as e:
-                result["errors"] += 1
-                logger.warning(f"Error processing event {event.id}: {e}")
-
-        db.commit()
+    found = name_past_faces(
+        db, face_manager, person_name=person_name, tolerance=request.tolerance,
+        hours_back=request.hours_back, max_events=request.max_events)
 
     return {
         "success": True,
-        "message": f"Found {result['matches_found']} matches for {person_name}",
-        "result": result
+        "message": f"Found {found['events_updated']} matches for {person_name}",
+        "result": {
+            **found,
+            "person_name": person_name,
+            "tolerance": request.tolerance,
+            "matches_found": found["events_updated"],
+            "person_encodings_count": trained,
+        },
     }
 
 

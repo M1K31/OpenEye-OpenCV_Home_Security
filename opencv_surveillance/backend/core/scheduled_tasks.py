@@ -177,7 +177,6 @@ class ScheduledTasksManager:
             interval_hours=6,
             config={
                 "max_events": 1000,  # Max events to search per run
-                "search_unknown_only": False,  # Also re-identify "Unknown" faces
                 "hours_back": 24  # How far back to search
             }
         )
@@ -294,7 +293,7 @@ class ScheduledTasksManager:
                 if task.task_type == TaskType.MODEL_RETRAIN:
                     result = await self._run_model_retrain(task.config)
                 elif task.task_type == TaskType.RETROACTIVE_SEARCH:
-                    result = await self._run_retroactive_search(task.config)
+                    result = await self.search_past_faces(task.config)
                 elif task.task_type == TaskType.DATABASE_BACKUP:
                     result = await self._run_database_backup(task.config)
                 elif task.task_type == TaskType.CLUSTER_CLEANUP:
@@ -353,8 +352,7 @@ class ScheduledTasksManager:
 
                 # Run retroactive search if configured
                 if config.get("retroactive_search", True):
-                    search_result = await self._run_retroactive_search({
-                        "search_unknown_only": True,
+                    search_result = await self.search_past_faces({
                         "hours_back": 168,  # 1 week
                         "max_events": 5000
                     })
@@ -363,104 +361,27 @@ class ScheduledTasksManager:
 
         return result
 
-    async def _run_retroactive_search(self, config: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Search past events for faces and update identifications
-        This is the core retroactive face search feature
-        """
-        from backend.core.face_recognition import get_face_manager
-        import numpy as np
+    async def search_past_faces(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Name past unknown faces after people who are known now, off the event loop."""
+        return await asyncio.to_thread(self._retroactive_search, config)
 
-        result = {
-            "events_searched": 0,
-            "events_updated": 0,
-            "new_identifications": {},
-            "errors": 0
-        }
+    def _retroactive_search(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        from backend.core.retroactive_search import name_past_faces
+
+        face_manager = get_face_manager()
+        face_manager.load_encodings()
+        if not face_manager.known_face_encodings:
+            return {"events_searched": 0, "events_updated": 0, "new_identifications": {},
+                    "errors": 0, "message": "No known faces to search for"}
 
         with get_db_context() as db:
-            face_manager = get_face_manager()
-
-            # Reload known faces to get latest
-            face_manager.load_encodings()
-
-            if not face_manager.known_face_encodings:
-                result["message"] = "No known faces to search for"
-                return result
-
-            # Build query for events to search
-            hours_back = config.get("hours_back", 24)
-            max_events = config.get("max_events", 1000)
-            search_unknown_only = config.get("search_unknown_only", False)
-
-            cutoff_time = utcnow() - timedelta(hours=hours_back)
-
-            query = db.query(FaceDetectionEvent).filter(
-                FaceDetectionEvent.detected_at >= cutoff_time,
-                FaceDetectionEvent.face_encoding.isnot(None)
+            return name_past_faces(
+                db, face_manager,
+                hours_back=config.get("hours_back", 24),
+                max_events=config.get("max_events", 1000),
+                tolerance=config.get("tolerance", face_manager.recognition_threshold),
+                person_name=config.get("person_name"),
             )
-
-            if search_unknown_only:
-                query = query.filter(FaceDetectionEvent.person_name == "Unknown")
-
-            events = query.order_by(FaceDetectionEvent.detected_at.desc()).limit(max_events).all()
-            result["events_searched"] = len(events)
-
-            # Check face_recognition availability before entering the loop
-            from backend.core.face_recognition import FACE_RECOGNITION_AVAILABLE
-            if not FACE_RECOGNITION_AVAILABLE:
-                result["message"] = "face_recognition library not installed"
-                return result
-            import face_recognition as _fr
-
-            # Process each event
-            for event in events:
-                try:
-                    if not event.face_encoding:
-                        continue
-
-                    # Decode the stored encoding
-                    encoding = np.frombuffer(event.face_encoding, dtype=np.float64)
-
-                    if len(encoding) != 128:
-                        continue
-
-                    matches = _fr.compare_faces(
-                        face_manager.known_face_encodings,
-                        encoding,
-                        tolerance=0.6
-                    )
-
-                    if True in matches:
-                        # Find best match
-                        face_distances = _fr.face_distance(
-                            face_manager.known_face_encodings,
-                            encoding
-                        )
-                        best_match_index = np.argmin(face_distances)
-
-                        if matches[best_match_index]:
-                            new_name = face_manager.known_face_names[best_match_index]
-                            old_name = event.person_name
-
-                            # Update if different
-                            if old_name != new_name:
-                                event.person_name = new_name
-                                event.confidence = float(1 - face_distances[best_match_index])
-                                result["events_updated"] += 1
-
-                                # Track new identifications
-                                if new_name not in result["new_identifications"]:
-                                    result["new_identifications"][new_name] = 0
-                                result["new_identifications"][new_name] += 1
-
-                except Exception as e:
-                    result["errors"] += 1
-                    logger.warning(f"Error processing event {event.id}: {e}")
-
-            db.commit()
-
-        return result
 
     async def _run_database_backup(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """
