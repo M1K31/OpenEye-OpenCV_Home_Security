@@ -6,6 +6,7 @@ Unit tests for authentication module
 """
 
 import pytest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from datetime import datetime, timedelta, timezone
 # PyJWT, matching backend.core.auth. This module previously imported the same
@@ -31,6 +32,8 @@ from backend.core.auth import (
     ALGORITHM,
 )
 from backend.api.schemas.user import User
+
+REQUEST = SimpleNamespace(method="GET")
 
 
 class TestPasswordHashing:
@@ -208,7 +211,7 @@ class TestGetCurrentUser:
         # Create valid token
         token = create_access_token({"sub": "testuser"})
 
-        result = await get_current_user(token=token, db=mock_db)
+        result = await get_current_user(REQUEST, token=token, db=mock_db)
 
         assert result == mock_user
         mock_get_user.assert_called_once_with(mock_db, username="testuser")
@@ -220,7 +223,7 @@ class TestGetCurrentUser:
         invalid_token = "invalid.token.here"
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(token=invalid_token, db=mock_db)
+            await get_current_user(REQUEST, token=invalid_token, db=mock_db)
 
         assert exc_info.value.status_code == 401
         assert "Could not validate credentials" in exc_info.value.detail
@@ -234,7 +237,7 @@ class TestGetCurrentUser:
         token = jwt.encode({"user": "testuser"}, JWT_SECRET_KEY, algorithm=ALGORITHM)
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(token=token, db=mock_db)
+            await get_current_user(REQUEST, token=token, db=mock_db)
 
         assert exc_info.value.status_code == 401
 
@@ -248,7 +251,7 @@ class TestGetCurrentUser:
         token = create_access_token({"sub": "nonexistent_user"})
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(token=token, db=mock_db)
+            await get_current_user(REQUEST, token=token, db=mock_db)
 
         assert exc_info.value.status_code == 401
         mock_get_user.assert_called_once_with(mock_db, username="nonexistent_user")
@@ -265,7 +268,7 @@ class TestGetCurrentUser:
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(token=expired_token, db=mock_db)
+            await get_current_user(REQUEST, token=expired_token, db=mock_db)
 
         assert exc_info.value.status_code == 401
 

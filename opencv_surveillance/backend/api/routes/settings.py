@@ -177,7 +177,8 @@ async def update_settings(
             elif isinstance(value, float):
                 setting_type = "float"
 
-            crud.set_system_setting(db, key, str(value), setting_type)
+            stored = str(value).lower() if isinstance(value, bool) else str(value)
+            crud.set_system_setting(db, key, stored, setting_type)
             updated_settings[key] = value
 
     return updated_settings
@@ -307,7 +308,8 @@ async def generate_ecosystem_secret(
 # ============================================================================
 # GENERIC SETTINGS ENDPOINTS (WITH PATH PARAMETERS)
 # ============================================================================
-# NOTE: These must come AFTER specific routes like /validate-path!
+# NOTE: These must come AFTER specific routes like /validate-path, and
+# /initialize must stay the first of them, or {setting_key} matches it!
 
 
 @router.post("/settings/initialize")
