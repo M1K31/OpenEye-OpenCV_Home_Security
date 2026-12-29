@@ -58,6 +58,9 @@ services:
     ports:
       - "8000:8000"
     environment:
+      # Your time zone, e.g. America/New_York. Automation hours follow it.
+      - TZ=${TZ:-UTC}
+
       # Database
       - DATABASE_URL=sqlite:///./data/openeye.db
 

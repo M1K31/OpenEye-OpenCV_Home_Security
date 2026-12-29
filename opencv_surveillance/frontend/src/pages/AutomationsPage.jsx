@@ -24,6 +24,13 @@ import './AutomationsPage.css';
 import { describeApiError } from '../utils/apiError';
 import { useConfirm } from '../context/ConfirmContext';
 
+const NO_CONDITIONS = {
+  cameras: [],
+  time_range: null,
+  confidence_threshold: 0.85,
+  days_of_week: []
+};
+
 const AutomationsPage = () => {
   const confirm = useConfirm();
   const [rules, setRules] = useState([]);
@@ -41,12 +48,7 @@ const AutomationsPage = () => {
     person_name: '',
     enabled: true,
     cooldown_seconds: 300,
-    conditions: {
-      cameras: [],
-      time_range: null,
-      confidence_threshold: 0.85,
-      days_of_week: []
-    },
+    conditions: NO_CONDITIONS,
     actions: []
   });
 
@@ -137,12 +139,7 @@ const AutomationsPage = () => {
       person_name: '',
       enabled: true,
       cooldown_seconds: 300,
-      conditions: {
-        cameras: [],
-        time_range: null,
-        confidence_threshold: 0.85,
-        days_of_week: []
-      },
+      conditions: NO_CONDITIONS,
       actions: []
     });
     setShowModal(true);
@@ -155,22 +152,29 @@ const AutomationsPage = () => {
       person_name: rule.person_name,
       enabled: rule.enabled,
       cooldown_seconds: rule.cooldown_seconds,
-      conditions: rule.conditions ? JSON.parse(rule.conditions) : {
-        cameras: [],
-        time_range: null,
-        confidence_threshold: 0.85,
-        days_of_week: []
+      // A rule made elsewhere may leave conditions out.
+      conditions: {
+        cameras: rule.conditions?.cameras ?? [],
+        time_range: rule.conditions?.time_range ?? null,
+        confidence_threshold: rule.conditions?.confidence_threshold ?? 0,
+        days_of_week: rule.conditions?.days_of_week ?? []
       },
-      actions: rule.actions ? JSON.parse(rule.actions) : []
+      // Copied, so an edit that is cancelled does not change the listed rule.
+      actions: rule.actions.map((action) => ({ ...action, config: { ...action.config } }))
     });
     setShowModal(true);
   };
 
   const handleSaveRule = async () => {
+    const { time_range } = formData.conditions;
     try {
       const payload = {
         ...formData,
-        conditions: Object.keys(formData.conditions).length > 0 ? formData.conditions : null
+        conditions: {
+          ...formData.conditions,
+          // Emptied time fields mean "any time".
+          time_range: time_range?.start || time_range?.end ? time_range : null
+        }
       };
 
       if (editingRule) {
@@ -202,16 +206,18 @@ const AutomationsPage = () => {
       loadStats();
     } catch (error) {
       console.error('Failed to delete rule:', error);
+      alert(`Failed to delete rule: ${describeApiError(error)}`);
     }
   };
 
   const handleToggleRule = async (ruleId) => {
     try {
-      await apiClient.post(`/automations/${ruleId}/toggle`);
+      await apiClient.patch(`/automations/${ruleId}/toggle`);
       loadRules();
       loadStats();
     } catch (error) {
       console.error('Failed to toggle rule:', error);
+      alert(`Failed to toggle rule: ${describeApiError(error)}`);
     }
   };
 
@@ -229,6 +235,7 @@ const AutomationsPage = () => {
       }
     } catch (error) {
       console.error('Failed to test rule:', error);
+      alert(`Failed to test rule: ${describeApiError(error)}`);
     }
   };
 
@@ -498,7 +505,7 @@ const AutomationsPage = () => {
 
               <div className="rule-actions-list">
                 <strong>Actions:</strong>
-                {JSON.parse(rule.actions).map((action, idx) => (
+                {rule.actions.map((action, idx) => (
                   <span key={idx} className="action-badge">
                     {action.type}
                   </span>

@@ -104,6 +104,7 @@ docker run -d \
   -v ./data:/app/data \
   -v ./recordings:/app/recordings \
   -v ./faces:/app/faces \
+  -e TZ=America/New_York \
   -e SECRET_KEY=$(openssl rand -hex 32) \
   -e JWT_SECRET_KEY=$(openssl rand -hex 32) \
   -e NOTIFICATION_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())") \
@@ -126,6 +127,7 @@ services:
       - ./recordings:/app/recordings
       - ./faces:/app/faces
     environment:
+      - TZ=America/New_York
       - SECRET_KEY=${SECRET_KEY}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - NOTIFICATION_ENCRYPTION_KEY=${NOTIFICATION_ENCRYPTION_KEY}
@@ -133,6 +135,8 @@ services:
 ```
 
 Then run: `docker-compose up -d`
+
+Set `TZ` to your own time zone. Automation hours and quiet hours follow it, and a container uses UTC without it.
 
 **Access**: http://localhost:8000
 

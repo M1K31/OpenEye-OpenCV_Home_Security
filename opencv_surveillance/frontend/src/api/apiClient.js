@@ -159,6 +159,9 @@ apiClient.interceptors.request.use(
  * field of every response schema, because there is one rule and it belongs in
  * one place. Anything that is already marked, or is not an ISO instant, is left
  * alone.
+ *
+ * `config` is skipped: it holds settings a person typed, such as a rule's
+ * message, and a changed value would be saved back with their next edit.
  */
 const BARE_ISO_INSTANT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?$/;
 
@@ -169,7 +172,9 @@ const markUtc = (value) => {
   if (Array.isArray(value)) return value.map(markUtc);
   if (value && typeof value === 'object') {
     const out = {};
-    for (const key of Object.keys(value)) out[key] = markUtc(value[key]);
+    for (const key of Object.keys(value)) {
+      out[key] = key === 'config' ? value[key] : markUtc(value[key]);
+    }
     return out;
   }
   return value;

@@ -9,9 +9,10 @@ Supports flexible conditions (cameras, time ranges, confidence thresholds)
 and multiple action types (notifications, recordings, webhooks, alerts).
 """
 
+import json
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator, validator
 
 
 # ============================================================
@@ -129,6 +130,14 @@ class AutomationRuleUpdate(BaseModel):
     actions: Optional[List[ActionSchema]] = Field(None, min_items=1)
     cooldown_seconds: Optional[int] = Field(None, ge=0)
 
+    @field_validator('name', 'person_name', 'enabled', 'actions', 'cooldown_seconds')
+    @classmethod
+    def refuse_blank(cls, value):
+        """These may be left out of an update, but not cleared."""
+        if value is None:
+            raise ValueError("may be left out, but not empty")
+        return value
+
 
 class AutomationRuleResponse(AutomationRuleBase):
     """Schema for automation rule responses"""
@@ -137,7 +146,13 @@ class AutomationRuleResponse(AutomationRuleBase):
     created_at: datetime
     updated_at: datetime
     trigger_count: int = 0
-    
+
+    @field_validator('conditions', 'actions', mode='before')
+    @classmethod
+    def read_stored_json(cls, value):
+        """The database keeps both as JSON text."""
+        return json.loads(value) if isinstance(value, str) else value
+
     class Config:
         from_attributes = True  # Enable ORM mode for SQLAlchemy models
 
