@@ -59,7 +59,7 @@ def verify_token(token: str, db: Session) -> Optional[User]:
         db: Database session
 
     Returns:
-        User object if valid, None otherwise
+        User object if valid and not disabled, None otherwise
     """
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
@@ -69,6 +69,8 @@ def verify_token(token: str, db: Session) -> Optional[User]:
 
         # Get user from database
         user = db.query(User).filter(User.username == username).first()
+        if user is None or not user.is_active:
+            return None
         return user
     except JWTError:
         return None

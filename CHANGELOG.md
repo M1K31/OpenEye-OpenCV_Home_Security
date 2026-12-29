@@ -38,8 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The storage path check tested a folder relative to the working directory instead of the data root.
 
 ### Security
-- The viewer role is now read-only on the server. Viewers could change settings and cameras, move cameras, sound sirens and delete recordings. They keep their own account, alert settings and exports.
+- The viewer role is now read-only on the server. Viewers could change settings and cameras, move cameras, sound sirens, talk through cameras and delete recordings. They keep their own account, alert settings and exports.
 - System settings and the ecosystem secret can be changed only by an administrator.
+- A deactivated account is now refused on every signed-in route and on new live connections. A session that was already open could still move cameras, sound sirens and change motion zones.
 - Alert settings, which hold contact details, can be read and changed only by their owner. All of them used to belong to the first account, so other users need to enter theirs once.
 - The notification encryption key is no longer written to the log.
 

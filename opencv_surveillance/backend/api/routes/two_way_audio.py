@@ -97,6 +97,11 @@ async def websocket_audio_stream(
     user = await authenticate_websocket(websocket, token)
     if not user:
         return
+    # It plays sound through the camera, so it is a write. The viewer check in
+    # get_current_user covers HTTP routes only.
+    if user.role == "viewer":
+        await websocket.close(code=1008, reason="This account is view-only")
+        return
 
     await websocket.accept()
     if not AUDIO_AVAILABLE:
