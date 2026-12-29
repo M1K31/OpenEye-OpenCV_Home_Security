@@ -610,19 +610,28 @@ create_systemd_service() {
         local PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
         local LOGDIR="$HOME/Library/Logs/OpenEye"
         mkdir -p "$LOGDIR" "$HOME/Library/LaunchAgents"
+        # Start through OpenEye's own launcher, so that the permission to reach
+        # network cameras belongs to OpenEye and not to one version of Python.
+        local PROGRAM="$DATA_ROOT/runtime/OpenEye.app/Contents/MacOS/OpenEye" REASON
+        if ! REASON="$("$SCRIPT_DIR/macos/build-service-launcher.sh" "$VENV" "$DATA_ROOT/runtime/OpenEye.app" 2>&1)"; then
+            PROGRAM="$VENV/bin/python3"
+            log_warn "Could not build the OpenEye launcher (${REASON##*$'\n'}); the service will start Python directly."
+            echo "  Network cameras may stop connecting after a Python update."
+        fi
         cat > "$PLIST" << PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array>
-    <string>$VENV/bin/python3</string>
+    <string>$PROGRAM</string>
     <string>-m</string><string>uvicorn</string><string>backend.main:app</string>
     <string>--host</string><string>0.0.0.0</string>
     <string>--port</string><string>$PORT</string>
   </array>
   <key>WorkingDirectory</key><string>$APP_DIR</string>
   <key>EnvironmentVariables</key><dict>
+    <key>__PYVENV_LAUNCHER__</key><string>$VENV/bin/python3</string>
     <key>ECOSYSTEM_SERVICE_PORT</key><string>$PORT</string>
     <key>OPENCV_FFMPEG_CAPTURE_OPTIONS</key><string>rtsp_transport;tcp|stimeout;5000000</string>
   </dict>
@@ -638,6 +647,9 @@ PLIST_EOF
         launchctl load "$PLIST"
         log_success "launchd agent $LABEL loaded (port $PORT)"
         log_info "Logs: $LOGDIR/{stdout,stderr}.log"
+        echo "  If macOS asks to let OpenEye find devices on local networks, click Allow:"
+        echo "  network cameras need it. To change it later, open System Settings >"
+        echo "  Privacy & Security > Local Network."
         # (camera-permission note is printed once for all install modes near the end)
     else
         log_info "Creating systemd service..."
