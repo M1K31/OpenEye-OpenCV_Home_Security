@@ -3,7 +3,7 @@
  * Configure notification providers (email, SMS, push, webhooks)
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { activateOnKey } from '../utils/a11y';
 import { logger } from '../utils/logger';
 import notificationService from '../services/notificationService';
@@ -17,6 +17,8 @@ const NotificationSettingsPage = () => {
   const [providers, setProviders] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [reloading, setReloading] = useState(false);
+  const latestLoad = useRef(0);
   const [error, setError] = useState(null);
 
   // Modal state
@@ -45,7 +47,10 @@ const NotificationSettingsPage = () => {
 
   const loadData = async () => {
     // `loading` starts true and covers the first load only, so a reload after a
-    // change does not blank the page.
+    // change does not blank the page. The listed providers are locked meanwhile:
+    // editing one from its old values would undo the change just saved.
+    const thisLoad = ++latestLoad.current;
+    setReloading(true);
     try {
       setError(null);
 
@@ -53,14 +58,19 @@ const NotificationSettingsPage = () => {
         notificationService.listProviders(),
         notificationService.getTemplates()
       ]);
+      if (thisLoad !== latestLoad.current) return; // a newer reload has replaced it
 
       setProviders(providersData.providers || []);
       setTemplates(templatesData.templates || []);
     } catch (err) {
       logger.error('Error loading notification settings:', err);
+      if (thisLoad !== latestLoad.current) return;
       setError('Failed to load notification settings. Please try again.');
     } finally {
-      setLoading(false);
+      if (thisLoad === latestLoad.current) {
+        setLoading(false);
+        setReloading(false);
+      }
     }
   };
 
@@ -325,6 +335,7 @@ const NotificationSettingsPage = () => {
                     <div className="provider-actions">
                       <Switch
                         checked={provider.enabled}
+                        disabled={reloading}
                         onChange={async (checked) => {
                           await notificationService.updateProvider(provider.id, { enabled: checked });
                           loadData();
@@ -353,6 +364,7 @@ const NotificationSettingsPage = () => {
                     <Button
                       variant="secondary"
                       size="small"
+                      disabled={reloading}
                       onClick={() => openTestModal(provider)}
                     >
                       Test
@@ -360,6 +372,7 @@ const NotificationSettingsPage = () => {
                     <Button
                       variant="secondary"
                       size="small"
+                      disabled={reloading}
                       onClick={() => openEditModal(provider)}
                     >
                       Edit
@@ -367,6 +380,7 @@ const NotificationSettingsPage = () => {
                     <Button
                       variant="destructive"
                       size="small"
+                      disabled={reloading}
                       onClick={() => handleDelete(provider.id)}
                     >
                       Delete

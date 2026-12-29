@@ -12,10 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Change Password dialog under Profile → Security. Its button used to open a blank page.
 - `reset_admin_password.py` takes `--username` and `--list`.
+- The People page lists anyone named on detections who has no profile, and restores the ones you choose.
 
 ### Fixed
 - `reset_admin_password.py` and `create_admin_user.py` could change a different database from the one the server uses and still report success. Both now load the server's configuration, print the database they opened, apply the password rules, and end the account's sessions. The `admin123` default password is gone.
 - Creating a user from the Users page discarded the role, display name and face profile, so every new account was a viewer.
+- People created by splitting a cluster never appeared on the People page: the faces were renamed, but no person, photos or training were made. The clusters and the People list now also refresh after a split.
+- Faces moved out of a cluster stayed in its photos and training, and moving all of them could detach them from their new group. "Load More" skipped as many faces as had been moved.
+- A name with punctuation, such as O'Brien, could become two people. All routes now store names the same way.
+- Marking faces as Unknown created a person called Unknown.
+- A face kept its link to the old person after it was moved to a new group, its cluster was deleted, or duplicate clusters were combined.
+- A cluster could be pictured by somebody moved out of it. If photos cannot be written, moving faces now says so and finishes the rest.
 - Last login was never recorded.
 - A wrong current password was answered as an expired session, which signed the user out.
 - The reset form gives the same answer for a missing account as for one without two-factor authentication. An account that has it still gets a different answer. The form's fields tell the browser what they hold, so an unrelated saved login is less likely to be filled in.
@@ -40,8 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The storage path check tested a folder relative to the working directory instead of the data root.
 
 ### Security
-- The viewer role is now read-only on the server. Viewers could change settings and cameras, move cameras, sound sirens and delete recordings. They keep their own account, alert settings and exports.
+- The viewer role is now read-only on the server. Viewers could change settings and cameras, move cameras, sound sirens, talk through cameras and delete recordings. They keep their own account, alert settings and exports.
 - System settings and the ecosystem secret can be changed only by an administrator.
+- A deactivated account is now refused on every signed-in route and on new live connections. A session that was already open could still move cameras, sound sirens and change motion zones.
 - Alert settings, which hold contact details, can be read and changed only by their owner. All of them used to belong to the first account, so other users need to enter theirs once.
 - The notification encryption key is no longer written to the log.
 

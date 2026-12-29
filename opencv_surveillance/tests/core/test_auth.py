@@ -205,6 +205,7 @@ class TestGetCurrentUser:
         # attribute instead, and a Mock cannot be JSON-encoded into a token.
         mock_user.token_version = 0
         mock_user.id = 1
+        mock_user.is_active = True
 
         mock_get_user.return_value = mock_user
 

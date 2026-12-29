@@ -486,12 +486,16 @@ class FaceClusteringService:
             survivor = db.query(FaceCluster).filter(
                 FaceCluster.id == merge["into"]).first()
             if survivor and survivor.label:
+                from backend.database.models import Person
+                kept_person = db.query(Person.id).filter(
+                    Person.name == survivor.label).scalar()
                 # The survivor's name wins. Renaming the detections too is the
                 # point: leaving them under the absorbed cluster's name is the
                 # split this repair exists to remove.
                 db.query(FaceDetectionEvent).filter(
                     FaceDetectionEvent.cluster_id == merge["into"]
-                ).update({"person_name": survivor.label}, synchronize_session=False)
+                ).update({"person_name": survivor.label, "person_id": kept_person},
+                         synchronize_session=False)
 
             db.query(FaceCluster).filter(
                 FaceCluster.id == merge["absorbed"]).delete(synchronize_session=False)
@@ -537,10 +541,8 @@ class FaceClusteringService:
         if not cluster:
             return {"success": False, "message": f"Cluster {cluster_id} not found"}
 
-        # Sanitize person name
-        clean_name = "".join(
-            c for c in person_name if c.isalnum() or c in (" ", "_", "-")
-        ).strip()
+        from backend.core.person_names import resolve_person_name
+        clean_name = resolve_person_name(db, person_name)
 
         if not clean_name:
             return {"success": False, "message": "Invalid person name"}
@@ -564,9 +566,13 @@ class FaceClusteringService:
         # acquired 708 images including 205 that belong to Mikel — training one
         # identity on another person's face, which is precisely the confusion
         # the whole clustering effort exists to remove.
+        #
+        # A face under the spelling asked for is this person's too, when that
+        # spelling resolved to a person already stored under another one.
+        their_names = {person_name, clean_name}
         faces = db.query(FaceDetectionEvent).filter(
             FaceDetectionEvent.cluster_id == cluster_id,
-            FaceDetectionEvent.person_name == clean_name,
+            FaceDetectionEvent.person_name.in_(their_names),
         ).all()
 
         # Copy face snapshots to person folder
@@ -642,6 +648,7 @@ class FaceClusteringService:
             f.id for f in candidates
             if not f.person_name
             or f.person_name == "Unknown"
+            or f.person_name in their_names
             or AUTO_UNKNOWN_NAME.match(f.person_name)
         ]
         kept = len(candidates) - len(renameable)
@@ -701,6 +708,7 @@ class FaceClusteringService:
         
         if not export_result.get("success"):
             return export_result
+        person_name = export_result["person_name"]
 
         # Train the model if enabled
         # Note: This runs during background clustering, but we add timeout protection
@@ -1251,10 +1259,8 @@ class FaceClusteringService:
                 "message": f"Cluster {cluster_id} not found"
             }
 
-        # Sanitize person name
-        clean_name = "".join(
-            c for c in person_name if c.isalnum() or c in (" ", "_", "-")
-        ).strip()
+        from backend.core.person_names import resolve_person_name
+        clean_name = resolve_person_name(db, person_name)
 
         if not clean_name:
             return {
@@ -1328,7 +1334,12 @@ class FaceClusteringService:
         previous_label = cluster.label
 
         # Update cluster in database
+        from backend.core.person_reassignment import confirm_person
+        person = confirm_person(db, clean_name)
+        person_id = person.id if person else None
+
         cluster.label = clean_name
+        cluster.person_id = person_id
         cluster.is_identified = True
         cluster.updated_at = datetime.utcnow()
 
@@ -1336,7 +1347,8 @@ class FaceClusteringService:
         updated_count = db.query(FaceDetectionEvent).filter(
             FaceDetectionEvent.cluster_id == cluster_id
         ).update({
-            "person_name": clean_name
+            "person_name": clean_name,
+            "person_id": person_id
         }, synchronize_session=False)
 
         # Sweep by NAME as well as by cluster, because a detection can carry the
@@ -1378,7 +1390,8 @@ class FaceClusteringService:
                         FaceDetectionEvent.cluster_id.is_(None),
                         FaceDetectionEvent.cluster_id != cluster_id,
                     ),
-                ).update({"person_name": clean_name}, synchronize_session=False)
+                ).update({"person_name": clean_name, "person_id": person_id},
+                         synchronize_session=False)
 
         db.commit()
 
@@ -1613,7 +1626,8 @@ class FaceClusteringService:
                 FaceDetectionEvent.cluster_id == cluster_id
             ).update({
                 "cluster_id": None,
-                "person_name": "Unknown"
+                "person_name": "Unknown",
+                "person_id": None,
             }, synchronize_session=False)
 
         # Delete cluster

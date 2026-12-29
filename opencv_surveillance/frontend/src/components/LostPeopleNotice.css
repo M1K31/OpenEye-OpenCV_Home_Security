@@ -1,0 +1,26 @@
+/* Copyright (c) 2025-2026 Smart Industries LLC (Mikel Smart) */
+/* This file is part of OpenEye-OpenCV_Home_Security */
+
+.lost-people {
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid var(--border-panel, currentColor);
+  border-radius: 8px;
+}
+
+.lost-people h3 {
+  margin: 0 0 8px;
+}
+
+.lost-people ul {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lost-people label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}

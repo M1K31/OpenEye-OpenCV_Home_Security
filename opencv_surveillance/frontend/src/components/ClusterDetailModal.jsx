@@ -8,6 +8,7 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { logger } from '../utils/logger';
 import clusteringService from '../services/clusteringService';
 import apiClient from '../api/apiClient';
+import { describeApiError } from '../utils/apiError';
 import './Modal.css';
 import './ClusterDetailModal.css';
 
@@ -20,7 +21,6 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
   const [faces, setFaces] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const ITEMS_PER_PAGE = 12;
 
@@ -63,7 +63,6 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
       setCluster(clusterData);
       setFaces(facesData.faces || []);
       setHasMore((facesData.faces?.length || 0) >= ITEMS_PER_PAGE);
-      setPage(0);
     } catch (err) {
       logger.error('Error loading cluster:', err);
       setError('Failed to load cluster details');
@@ -77,12 +76,12 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
 
     try {
       setLoading(true);
-      const skip = (page + 1) * ITEMS_PER_PAGE;
-      const data = await clusteringService.getClusterFaces(clusterId, skip, ITEMS_PER_PAGE);
+      // Counted from what is shown, not from pages loaded: moving faces out
+      // shifts the rest forward, and a page number would skip that many.
+      const data = await clusteringService.getClusterFaces(clusterId, faces.length, ITEMS_PER_PAGE);
 
       setFaces(prev => [...prev, ...(data.faces || [])]);
       setHasMore((data.faces?.length || 0) >= ITEMS_PER_PAGE);
-      setPage(prev => prev + 1);
     } catch (err) {
       logger.error('Error loading more faces:', err);
     } finally {
@@ -127,6 +126,13 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
     }
   };
 
+  // After faces have left this cluster, for a person or for a new group.
+  const afterFacesMoved = (result) => {
+    if (result.cluster_deleted) setHasMore(false);
+    if (result.new_person_name) loadExistingPeople();
+    if (onClusterUpdated) onClusterUpdated();
+  };
+
   // Reject a single face
   const handleRejectFace = async (faceId, reassignTo = null) => {
     try {
@@ -152,11 +158,10 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
       setReviewMessage({ type: 'success', text: result.message });
       setTimeout(() => setReviewMessage(null), 3000);
 
-      // Notify parent of update
-      if (onClusterUpdated) onClusterUpdated();
+      afterFacesMoved(result);
     } catch (err) {
       logger.error('Error rejecting face:', err);
-      setReviewMessage({ type: 'error', text: 'Failed to reject face' });
+      setReviewMessage({ type: 'error', text: describeApiError(err, 'Failed to reject face') });
     } finally {
       setReviewLoading(false);
     }
@@ -216,11 +221,10 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
       setReassignName('');
       setTimeout(() => setReviewMessage(null), 3000);
 
-      // Notify parent of update
-      if (onClusterUpdated) onClusterUpdated();
+      afterFacesMoved(result);
     } catch (err) {
       logger.error('Error bulk rejecting faces:', err);
-      setReviewMessage({ type: 'error', text: 'Failed to reject faces' });
+      setReviewMessage({ type: 'error', text: describeApiError(err, 'Failed to reject faces') });
     } finally {
       setReviewLoading(false);
     }
@@ -455,6 +459,9 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
               )}
 
               {/* Faces Grid */}
+              {faces.length === 0 && !hasMore && (
+                <p>Every face in this cluster has been sorted.</p>
+              )}
               <div className="faces-grid">
                 {faces.map((face, index) => (
                   <div

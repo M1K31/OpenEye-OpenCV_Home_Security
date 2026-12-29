@@ -326,7 +326,8 @@ async def get_current_user(
         User object if authenticated
 
     Raises:
-        HTTPException: If token is invalid or user not found
+        HTTPException: If the token is invalid, or the user is not found, is
+            disabled, or is view-only and trying to write
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -348,6 +349,11 @@ async def get_current_user(
 
     if token_is_superseded(payload, user):
         raise credentials_exception
+
+    # Here rather than only in get_current_active_user, because many routes depend
+    # on this function directly and would keep serving a disabled account.
+    if not user.is_active:
+        raise HTTPException(status_code=400, detail="Inactive user")
 
     _refuse_viewer_write(request, user)
     return user
