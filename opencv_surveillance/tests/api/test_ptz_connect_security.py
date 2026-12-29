@@ -50,8 +50,8 @@ def _connect(client, headers, body):
     return client.post("/api/cameras/cam-ptz-1/ptz/connect", json=body, headers=headers)
 
 
-def test_no_override_uses_stored_credentials(client, ptz_camera, fake_controller, auth_headers):
-    resp = _connect(client, auth_headers, {})
+def test_no_override_uses_stored_credentials(client, ptz_camera, fake_controller, user_auth_headers):
+    resp = _connect(client, user_auth_headers, {})
     assert resp.status_code == 200, resp.text
     call = fake_controller.connect_calls[-1]
     assert call["camera_ip"] == "192.168.1.50"
@@ -79,8 +79,8 @@ def test_admin_host_override_never_sends_stored_credentials(client, ptz_camera, 
     assert call["username"] == "newu" and call["password"] == "newp"
 
 
-def test_same_host_override_is_allowed_without_admin(client, ptz_camera, fake_controller, auth_headers):
+def test_same_host_override_is_allowed_without_admin(client, ptz_camera, fake_controller, user_auth_headers):
     # Supplying the camera's own stored IP is not a host override.
-    resp = _connect(client, auth_headers, {"camera_ip": "192.168.1.50"})
+    resp = _connect(client, user_auth_headers, {"camera_ip": "192.168.1.50"})
     assert resp.status_code == 200, resp.text
     assert fake_controller.connect_calls[-1]["password"] == "campass"
