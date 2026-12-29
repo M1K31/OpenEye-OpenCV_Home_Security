@@ -152,6 +152,31 @@ html.aquasecurity-theme .status-icon {
   grid-template-columns: repeat(auto-fill, minmax(640px, 1fr));
 }
 
+/* Display Mode setting. The size selector still sets the card width. */
+.camera-grid.camera-layout-vertical,
+.camera-grid.camera-layout-cycle {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+.camera-layout-vertical > .camera-card,
+.camera-layout-cycle > .camera-card {
+  width: 100%;
+  max-width: var(--camera-width);
+}
+
+.camera-grid.camera-layout-horizontal {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: min(100%, var(--camera-width));
+  overflow-x: auto;
+}
+
+.camera-grid-small { --camera-width: 360px; }
+.camera-grid-medium { --camera-width: 560px; }
+.camera-grid-large { --camera-width: 800px; }
+.camera-grid-xl { --camera-width: 1200px; }
+
 .camera-card {
   background: var(--bg-panel);
   border: 1px solid var(--border-panel);

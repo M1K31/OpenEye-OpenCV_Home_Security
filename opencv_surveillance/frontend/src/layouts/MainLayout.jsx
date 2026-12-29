@@ -7,7 +7,8 @@ import Sidebar from './Sidebar';
 import KeyboardShortcuts from '../components/KeyboardShortcuts';
 import EcosystemPolicyBanner from '../components/EcosystemPolicyBanner';
 import wsService from '../services/WebSocketService';
-import { getToken } from '../api/apiClient';
+import apiClient, { getToken } from '../api/apiClient';
+import { applyUiSettings } from '../utils/uiSettings';
 import { logger } from '../utils/logger';
 import './MainLayout.css';
 
@@ -42,6 +43,14 @@ const MainLayout = ({ onLogout }) => {
       wsService.disconnect();
     };
   }, [getToken()]); // Re-run when token changes
+
+  // Applied here so the accessibility settings hold on every page, not only
+  // after visiting the page that edits them.
+  useEffect(() => {
+    apiClient.get('/settings')
+      .then(({ data }) => applyUiSettings(data))
+      .catch((err) => logger.error('Could not load interface settings:', err));
+  }, []);
 
   const toggleSidebar = () => {
     setIsSidebarCollapsed(!isSidebarCollapsed);

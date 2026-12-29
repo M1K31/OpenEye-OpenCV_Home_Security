@@ -271,13 +271,54 @@ def token_is_superseded(payload: dict, user) -> bool:
     return issued_under != current
 
 
+# What a view-only account may still send: its own sign-in, profile, alert and
+# notification settings (those handlers check ownership), and exports, which only
+# read. An entry ending in "/" covers what is below it; the rest match exactly.
+_VIEWER_WRITES = (
+    "/api/token/revoke",
+    "/api/token/revoke-all",
+    "/api/auth/2fa/",
+    "/api/users/",
+    "/api/alerts/",
+    "/api/notification-providers/",
+    "/api/recordings/export",
+    "/api/snapshots/export",
+    "/api/timeline/export-clip",
+)
+
+
+def _viewer_may_write(path: str) -> bool:
+    return any(path.startswith(entry) if entry.endswith("/") else path == entry
+               for entry in _VIEWER_WRITES)
+
+
+def _refuse_viewer_write(request: Request, user) -> None:
+    """
+    Keep the viewer role read-only, as the Users page describes it.
+
+    Checked where the user is identified rather than on each route, because only
+    some routes asked for a role, so a viewer could change settings, cameras and
+    recordings. A route added later is covered without its author remembering to.
+    """
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    if user.role == "viewer" and not _viewer_may_write(request.url.path):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is view-only. Ask an administrator for more access.",
+        )
+
+
 async def get_current_user(
-    token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
+    request: Request,
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
 ) -> user_schema.User:
     """
     Dependency to get the current authenticated user from JWT token
 
     Args:
+        request: The request, to keep view-only accounts from writing
         token: JWT access token from Authorization header
         db: Database session
 
@@ -285,7 +326,8 @@ async def get_current_user(
         User object if authenticated
 
     Raises:
-        HTTPException: If token is invalid or user not found
+        HTTPException: If the token is invalid, or the user is not found, is
+            disabled, or is view-only and trying to write
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -308,6 +350,12 @@ async def get_current_user(
     if token_is_superseded(payload, user):
         raise credentials_exception
 
+    # Here rather than only in get_current_active_user, because many routes depend
+    # on this function directly and would keep serving a disabled account.
+    if not user.is_active:
+        raise HTTPException(status_code=400, detail="Inactive user")
+
+    _refuse_viewer_write(request, user)
     return user
 
 

@@ -11,6 +11,7 @@ from backend.database.session import Base
 from cryptography.fernet import Fernet
 import os
 import base64
+import hashlib
 
 # SAFETY CHECK: Verify Base consistency
 from backend.database.models import Base as ModelsBase
@@ -189,23 +190,22 @@ class NotificationProvider(Base):
     @staticmethod
     def get_encryption_key():
         """
-        Get or create encryption key for credentials
+        The key for stored credentials.
 
-        Key is stored in environment variable NOTIFICATION_ENCRYPTION_KEY.
-        If not set, generates a new key (should be set in production).
+        NOTIFICATION_ENCRYPTION_KEY if it is set. Otherwise derived from the
+        installation's SECRET_KEY, which is always present and survives restarts.
+        This used to generate a new random key on every call, so what was saved
+        could never be read back. Changing SECRET_KEY means entering the
+        credentials again.
         """
         key_str = os.getenv("NOTIFICATION_ENCRYPTION_KEY")
 
         if not key_str:
-            # Generate new key for development
-            key = Fernet.generate_key()
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.warning(
-                "NOTIFICATION_ENCRYPTION_KEY not set! Generated temporary key. "
-                "Set this in production: NOTIFICATION_ENCRYPTION_KEY=" + key.decode()
-            )
-            return key
+            from backend.core.auth import SECRET_KEY
+
+            digest = hashlib.sha256(
+                b"openeye:notification-providers:v1:" + SECRET_KEY.encode()).digest()
+            return base64.urlsafe_b64encode(digest)
 
         return key_str.encode()
 

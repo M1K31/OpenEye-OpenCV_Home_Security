@@ -22,6 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Errors in the Users dialogs appeared behind the dialog, and Escape did not close them.
 - Saving a profile or a user replaced the whole page with a loading screen.
 - Tests no longer write sign-ins to a real installation's audit log.
+- Hardware encoding and the accessibility switches could not be turned off: "off" was stored as text that read back as on. Values already stored that way are read correctly.
+- Accessibility settings applied only after opening the System page. They now apply on every page, and the focus indicator switch works.
+- Display Mode and Cycle Interval now change the dashboard. They were saved and never used.
+- Object, vehicle, animal, package and identified-object alert switches were not saved.
+- Saving a notification provider failed, and then the whole page did, when `NOTIFICATION_ENCRYPTION_KEY` was not set. The key is now derived from `SECRET_KEY`, and a provider that can't be read is listed with the reason.
+- Camera overlay settings were stored but never read: the video ignored them and the dialog showed defaults again. They now apply at once, survive a restart and read back as saved.
+- The Person list was always empty when creating an automation or reassigning a face group, so neither could be completed.
+- Recording alerts were never sent: they failed on a function that no longer existed.
+- One person's alert held back the same alert for everyone else. Each person's settings now have their own time limit.
+- The storage path check tested a folder relative to the working directory instead of the data root.
+
+### Security
+- The viewer role is now read-only on the server. Viewers could change settings and cameras, move cameras, sound sirens, talk through cameras and delete recordings. They keep their own account, alert settings and exports.
+- System settings and the ecosystem secret can be changed only by an administrator.
+- A deactivated account is now refused on every signed-in route and on new live connections. A session that was already open could still move cameras, sound sirens and change motion zones.
+- Alert settings, which hold contact details, can be read and changed only by their owner. All of them used to belong to the first account, so other users need to enter theirs once.
+- The notification encryption key is no longer written to the log.
 
 ---
 

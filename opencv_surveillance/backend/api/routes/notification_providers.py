@@ -8,6 +8,7 @@ Allows users to configure email, SMS, push, and other notification channels
 
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
+from cryptography.fernet import InvalidToken
 from sqlalchemy.orm import Session
 from typing import List
 import time
@@ -73,8 +74,18 @@ def provider_to_response(provider: NotificationProvider) -> NotificationProvider
     Returns:
         NotificationProviderResponse
     """
-    config = provider.get_config()
-    config_summary = mask_config(provider.provider_type, config)
+    test_status, test_error = provider.test_status, provider.test_error
+    try:
+        config_summary = mask_config(provider.provider_type, provider.get_config())
+    except (InvalidToken, ValueError):
+        # One unreadable row must not take the whole list down with it: the page
+        # that lists providers is also where it gets repaired.
+        logger.error("Cannot decrypt notification provider %s", provider.id)
+        config_summary = {}
+        test_status = "failed"
+        test_error = ("The saved credentials can't be read. This usually means the "
+                      "encryption key has changed. Edit this provider and enter "
+                      "them again.")
 
     return NotificationProviderResponse(
         id=provider.id,
@@ -83,8 +94,8 @@ def provider_to_response(provider: NotificationProvider) -> NotificationProvider
         provider_name=provider.provider_name,
         enabled=provider.enabled,
         last_tested_at=provider.last_tested_at,
-        test_status=provider.test_status,
-        test_error=provider.test_error,
+        test_status=test_status,
+        test_error=test_error,
         total_sent=provider.total_sent,
         total_failed=provider.total_failed,
         last_used_at=provider.last_used_at,

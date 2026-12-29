@@ -12,6 +12,7 @@ import PTZControl from '../components/PTZControl';
 import EventDetailModal from '../components/EventDetailModal';
 import Button from '../components/universal/Button';
 import { useCachedApi, useCachedApiMultiple } from '../hooks/useCachedApi';
+import { useDisplayMode } from '../hooks/useDisplayMode';
 import { CacheTTL } from '../services/apiCache';
 import LoadingSkeleton, { SkeletonCameraCard, SkeletonEventTimeline } from '../components/LoadingSkeleton';
 import AudioModal from '../components/AudioModal';
@@ -280,6 +281,7 @@ const LiveDashboard = () => {
   });
 
   const cameras = camerasData || [];
+  const display = useDisplayMode(cameras);
 
   // camera_id currently reconnecting, so its badge can show progress. A sleeping
   // phone takes seconds to come back and the control must not look inert.
@@ -816,6 +818,17 @@ const LiveDashboard = () => {
           <div className="camera-grid-header">
             <h2 className="section-title">Live Cameras</h2>
 
+            {display.cycling && (
+              <div className="camera-size-selector">
+                <span className="size-label">
+                  Camera {display.position + 1} of {cameras.length}
+                </span>
+                <Button variant="secondary" size="small" onClick={display.togglePaused}>
+                  {display.paused ? 'Resume' : 'Pause'}
+                </Button>
+              </div>
+            )}
+
             {/* Camera Size Selector */}
             <div className="camera-size-selector">
               <span className="size-label">Size:</span>
@@ -867,8 +880,8 @@ const LiveDashboard = () => {
               <a href="/cameras" className="btn-primary">Add Camera</a>
             </div>
           ) : (
-            <div className={`camera-grid camera-grid-${cameraSize}`}>
-              {cameras.map((camera) => (
+            <div className={`camera-grid camera-grid-${cameraSize} camera-layout-${display.mode}`}>
+              {display.visible.map((camera) => (
                 <CameraCard
                   key={camera.camera_id}
                   camera={camera}

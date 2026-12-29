@@ -559,7 +559,7 @@ class TestCameraDiscovery:
         assert isinstance(result, list)
 
     @pytest.mark.camera
-    def test_camera_discover_api_endpoint(self, client, auth_headers):
+    def test_camera_discover_api_endpoint(self, client, user_auth_headers):
         """POST /cameras/discover should return discovery results."""
         with patch("backend.core.camera_discovery.CameraDiscovery") as MockDisc:
             mock_inst = MockDisc.return_value
@@ -575,7 +575,7 @@ class TestCameraDiscovery:
             mock_inst.scanning = False
 
             resp = client.post("/api/cameras/discover",
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
             # Should succeed or return result
             assert resp.status_code in (200, 202)
@@ -697,12 +697,12 @@ class TestGranularCameraControls:
         db_session.commit()
         return cam
 
-    def test_toggle_motion_detection(self, client, test_camera, auth_headers):
+    def test_toggle_motion_detection(self, client, test_camera, user_auth_headers):
         """PATCH should toggle motion_detection_enabled."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"motion_detection_enabled": True},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -712,37 +712,37 @@ class TestGranularCameraControls:
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"motion_detection_enabled": False},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         assert resp.json()["motion_detection_enabled"] is False
 
-    def test_toggle_face_detection(self, client, test_camera, auth_headers):
+    def test_toggle_face_detection(self, client, test_camera, user_auth_headers):
         """PATCH should toggle face_detection_enabled."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"face_detection_enabled": False},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         assert resp.json()["face_detection_enabled"] is False
 
-    def test_toggle_recording(self, client, test_camera, auth_headers):
+    def test_toggle_recording(self, client, test_camera, user_auth_headers):
         """PATCH should toggle recording_enabled."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"recording_enabled": True},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         assert resp.json()["recording_enabled"] is True
 
-    def test_adjust_motion_sensitivity(self, client, test_camera, auth_headers):
+    def test_adjust_motion_sensitivity(self, client, test_camera, user_auth_headers):
         """Changing motion_sensitivity should recalculate min_contour_area."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"motion_sensitivity": 8},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -750,17 +750,17 @@ class TestGranularCameraControls:
         # Higher sensitivity = lower min_contour_area
         assert data["min_contour_area"] < 500
 
-    def test_adjust_face_detection_threshold(self, client, test_camera, auth_headers):
+    def test_adjust_face_detection_threshold(self, client, test_camera, user_auth_headers):
         """PATCH should update face_detection_threshold."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"face_detection_threshold": 0.4},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         assert resp.json()["face_detection_threshold"] == 0.4
 
-    def test_adjust_recording_params(self, client, test_camera, auth_headers):
+    def test_adjust_recording_params(self, client, test_camera, user_auth_headers):
         """PATCH should update recording parameters together."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
@@ -769,7 +769,7 @@ class TestGranularCameraControls:
                 "post_motion_seconds": 15,
                 "max_recording_duration": 600,
             },
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -777,28 +777,28 @@ class TestGranularCameraControls:
         assert data["post_motion_seconds"] == 15
         assert data["max_recording_duration"] == 600
 
-    def test_adjust_motion_threshold(self, client, test_camera, auth_headers):
+    def test_adjust_motion_threshold(self, client, test_camera, user_auth_headers):
         """PATCH should update motion_threshold (pixel sensitivity)."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
             json={"motion_threshold": 30},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         assert resp.json()["motion_threshold"] == 30
 
-    def test_adjust_noise_reduction(self, client, test_camera, auth_headers):
+    def test_adjust_noise_reduction(self, client, test_camera, user_auth_headers):
         """PATCH should update noise_reduction level."""
         for level in ["low", "medium", "high"]:
             resp = client.patch(
                 f"/api/cameras/{test_camera.camera_id}",
                 json={"noise_reduction": level},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
             assert resp.status_code == 200
             assert resp.json()["noise_reduction"] == level
 
-    def test_multi_field_update(self, client, test_camera, auth_headers):
+    def test_multi_field_update(self, client, test_camera, user_auth_headers):
         """PATCH with multiple fields should update all at once."""
         resp = client.patch(
             f"/api/cameras/{test_camera.camera_id}",
@@ -808,7 +808,7 @@ class TestGranularCameraControls:
                 "recording_enabled": True,
                 "motion_sensitivity": 3,
             },
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -817,12 +817,12 @@ class TestGranularCameraControls:
         assert data["recording_enabled"] is True
         assert data["motion_sensitivity"] == 3
 
-    def test_nonexistent_camera_returns_404(self, client, auth_headers):
+    def test_nonexistent_camera_returns_404(self, client, user_auth_headers):
         """PATCH on missing camera should return 404."""
         resp = client.patch(
             "/api/cameras/nonexistent_camera_id",
             json={"motion_detection_enabled": True},
-            headers=auth_headers,
+            headers=user_auth_headers,
         )
         assert resp.status_code == 404
 

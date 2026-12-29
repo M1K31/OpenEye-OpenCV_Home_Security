@@ -163,7 +163,7 @@ class TestRecordingsAPI:
         response = client.get("/api/recordings/99999", headers=auth_headers)
         assert response.status_code == 404
 
-    def test_delete_recording(self, client, auth_headers, db_session, test_camera):
+    def test_delete_recording(self, client, user_auth_headers, db_session, test_camera):
         """Test deleting a recording"""
         recording = models.RecordingEvent(
             camera_id=test_camera.camera_id,
@@ -176,9 +176,9 @@ class TestRecordingsAPI:
         db_session.commit()
         db_session.refresh(recording)
 
-        response = client.delete(f"/api/recordings/{recording.id}", headers=auth_headers)
+        response = client.delete(f"/api/recordings/{recording.id}", headers=user_auth_headers)
         assert response.status_code == 200
 
         # Verify recording is deleted
-        response = client.get(f"/api/recordings/{recording.id}", headers=auth_headers)
+        response = client.get(f"/api/recordings/{recording.id}", headers=user_auth_headers)
         assert response.status_code == 404

@@ -642,26 +642,7 @@ async def startup_event():
         from backend.database import crud
 
         crud.initialize_default_settings(db)
-        settings_list = crud.get_all_system_settings(db)
-
-        # Convert list to dictionary
-        system_settings = {}
-        for setting in settings_list:
-            try:
-                if setting.setting_type == "int":
-                    system_settings[setting.setting_key] = int(
-                        setting.setting_value)
-                elif setting.setting_type == "float":
-                    system_settings[setting.setting_key] = float(
-                        setting.setting_value)
-                elif setting.setting_type == "boolean":
-                    system_settings[setting.setting_key] = (
-                        setting.setting_value.lower() == "true"
-                    )
-                else:
-                    system_settings[setting.setting_key] = setting.setting_value
-            except (ValueError, AttributeError):
-                system_settings[setting.setting_key] = setting.setting_value
+        system_settings = crud.get_typed_system_settings(db)
 
         # Get configured paths from database (if they exist)
         # These will override PathManager defaults if set

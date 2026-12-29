@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, Field
+from datetime import datetime
 import os
-import json
 
 from backend.database import crud, models
 from backend.database.session import SessionLocal, get_db
@@ -37,7 +37,7 @@ class SystemSettingBase(BaseModel):
 
 class SystemSettingResponse(SystemSettingBase):
     id: int
-    updated_at: str
+    updated_at: datetime
 
     class Config:
         from_attributes = True
@@ -134,40 +134,17 @@ class PathValidationRequest(BaseModel):
 @router.get("/settings", response_model=Dict[str, Any])
 async def get_all_settings(
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.get_current_active_user),
 ):
     """Get all system settings as a dictionary"""
-    settings = crud.get_all_system_settings(db)
-
-    # Convert to dictionary for easier frontend consumption
-    settings_dict = {}
-    for setting in settings:
-        try:
-            # Try to convert to appropriate type
-            if setting.setting_type == "int":
-                settings_dict[setting.setting_key] = int(setting.setting_value)
-            elif setting.setting_type == "float":
-                settings_dict[setting.setting_key] = float(
-                    setting.setting_value)
-            elif setting.setting_type == "boolean":
-                settings_dict[setting.setting_key] = setting.setting_value.lower() in (
-                    "true", "1", "yes", )
-            elif setting.setting_type == "json":
-                settings_dict[setting.setting_key] = json.loads(
-                    setting.setting_value)
-            else:
-                settings_dict[setting.setting_key] = setting.setting_value
-        except (ValueError, json.JSONDecodeError):
-            settings_dict[setting.setting_key] = setting.setting_value
-
-    return settings_dict
+    return crud.get_typed_system_settings(db)
 
 
 @router.get("/settings/{setting_key}", response_model=SystemSettingResponse)
 async def get_setting(
     setting_key: str,
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.get_current_active_user),
 ):
     """Get a specific system setting"""
     setting = crud.get_system_setting(db, setting_key)
@@ -183,7 +160,7 @@ async def get_setting(
 async def update_settings(
     settings: SystemSettingsUpdate,
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.require_admin),
 ):
     """Update multiple system settings"""
     updated_settings = {}
@@ -192,20 +169,16 @@ async def update_settings(
         if value is not None:
             # Determine type
             setting_type = "string"
-            if isinstance(value, int):
+            # bool first: it is a subclass of int.
+            if isinstance(value, bool):
+                setting_type = "boolean"
+            elif isinstance(value, int):
                 setting_type = "int"
-                value = str(value)
             elif isinstance(value, float):
                 setting_type = "float"
-                value = str(value)
-            elif isinstance(value, bool):
-                setting_type = "boolean"
-                value = str(value)
-            else:
-                value = str(value)
 
-            # Set the setting
-            crud.set_system_setting(db, key, value, setting_type)
+            stored = str(value).lower() if isinstance(value, bool) else str(value)
+            crud.set_system_setting(db, key, stored, setting_type)
             updated_settings[key] = value
 
     return updated_settings
@@ -222,11 +195,14 @@ async def update_settings(
 async def validate_path(
     request: PathValidationRequest,
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.require_admin),
 ):
     """Validate if a path exists and is writable"""
-    # Convert to absolute path
-    abs_path = os.path.abspath(request.path)
+    # Resolved the way the storage code resolves it, so the check is of the
+    # directory that will actually be used.
+    from backend.core.paths import resolve_under_data_root
+
+    abs_path = str(resolve_under_data_root(request.path))
 
     # Check if path exists
     exists = os.path.exists(abs_path)
@@ -269,7 +245,7 @@ class EcosystemSecretApply(BaseModel):
 
 @router.get("/ecosystem/secret")
 async def get_ecosystem_secret_status(
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.get_current_active_user),
 ):
     """
     Status of the shared secret — configured?, source, path, masked. Never the value.
@@ -304,7 +280,7 @@ async def get_ecosystem_secret_status(
 @router.post("/ecosystem/secret")
 async def apply_ecosystem_secret(
     request: EcosystemSecretApply,
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.require_admin),
 ):
     """Persist a pasted shared secret (hex-validated, overwrite-protected)."""
     try:
@@ -319,7 +295,7 @@ async def apply_ecosystem_secret(
 
 @router.post("/ecosystem/secret/generate")
 async def generate_ecosystem_secret(
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.require_admin),
 ):
     """Primary-device only: mint + persist a new secret, returned once to copy."""
     try:
@@ -332,7 +308,18 @@ async def generate_ecosystem_secret(
 # ============================================================================
 # GENERIC SETTINGS ENDPOINTS (WITH PATH PARAMETERS)
 # ============================================================================
-# NOTE: These must come AFTER specific routes like /validate-path!
+# NOTE: These must come AFTER specific routes like /validate-path, and
+# /initialize must stay the first of them, or {setting_key} matches it!
+
+
+@router.post("/settings/initialize")
+async def initialize_settings(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_admin),
+):
+    """Initialize default system settings"""
+    crud.initialize_default_settings(db)
+    return {"status": "initialized", "message": "Default settings created"}
 
 
 @router.post("/settings/{setting_key}")
@@ -340,7 +327,7 @@ async def set_setting(
     setting_key: str,
     setting: SystemSettingBase,
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.require_admin),
 ):
     """Set or update a specific system setting"""
     db_setting = crud.set_system_setting(
@@ -357,7 +344,7 @@ async def set_setting(
 async def delete_setting(
     setting_key: str,
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.require_admin),
 ):
     """Delete a system setting"""
     success = crud.delete_system_setting(db, setting_key)
@@ -369,19 +356,6 @@ async def delete_setting(
     return {"status": "deleted", "setting_key": setting_key}
 
 
-# ============================================================================
-# INITIALIZATION
-# ============================================================================
-
-
-@router.post("/settings/initialize")
-async def initialize_settings(
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth.get_current_user),
-):
-    """Initialize default system settings"""
-    crud.initialize_default_settings(db)
-    return {"status": "initialized", "message": "Default settings created"}
 
 
 # ============================================================================
@@ -408,7 +382,7 @@ class StoragePathsUpdate(BaseModel):
 
 @router.get("/settings/storage/paths", response_model=StoragePathsResponse)
 async def get_storage_paths(
-    current_user: models.User = Depends(auth.get_current_user),
+    current_user: models.User = Depends(auth.get_current_active_user),
 ):
     """
     Get current storage paths and disk usage
