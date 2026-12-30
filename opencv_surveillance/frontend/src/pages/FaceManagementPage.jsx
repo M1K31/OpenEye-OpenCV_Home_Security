@@ -493,9 +493,15 @@ const FaceManagementPage = ({ embedded = false }) => {
   };
 
   const updateSettings = async () => {
+    // The server keeps the old limit when it is sent an empty one.
+    if (settings.unknown_photo_interval_seconds === null || settings.unknown_photos_per_day === null) {
+      showMessage('Enter a number for both photo limits', 'error');
+      return;
+    }
     setLoading(true);
     try {
-      await apiClient.put('/faces/settings', settings);
+      const response = await apiClient.put('/faces/settings', settings);
+      setSettings(response.data);
       showMessage('Settings updated successfully', 'success');
     } catch (error) {
       showMessage('Error updating settings: ' + describeApiError(error), 'error');
@@ -617,7 +623,7 @@ const FaceManagementPage = ({ embedded = false }) => {
                 value={settings.unknown_photos_per_day ?? ''}
                 onChange={(e) => setSettings({ ...settings, unknown_photos_per_day: e.target.value === '' ? null : Number(e.target.value) })}
               />
-              <small>More photos make people easier to identify, but use more storage and slow clustering down. After this many, a face that has not been grouped yet still gets one photo per interval, so nobody new is missed.</small>
+              <small>More photos make people easier to identify, but use more storage and slow clustering down. After this many, faces that have not been grouped yet share one photo per interval.</small>
             </div>
             <button
               onClick={updateSettings}

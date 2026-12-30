@@ -595,6 +595,11 @@ class TestFacesNobodyHasNamed:
         assert policy.evaluate(face(top=0), CAMERA, now=0).capture is True
         assert policy.evaluate(face(top=400), CAMERA, now=2).capture is True
 
+    def test_two_strangers_seen_at_the_same_moment_are_both_photographed(self):
+        policy = CapturePolicy()
+        assert policy.evaluate(face(top=0), CAMERA, now=1.0).capture is True
+        assert policy.evaluate(face(top=400), CAMERA, now=1.0).capture is True
+
     def test_past_the_daily_limit_somebody_new_is_still_photographed(self):
         """A stranger with no picture can never be identified."""
         policy = CapturePolicy(CaptureSettings(unknown_photos_per_day=5))

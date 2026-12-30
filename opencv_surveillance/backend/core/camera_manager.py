@@ -62,6 +62,7 @@ from backend.database.models import (
 from backend.core.capture_policy import (
     CapturePolicy,
     CaptureSettings,
+    MAX_UNKNOWN_PHOTOS_PER_DAY,
     MODE_SYSTEM_DEFAULT,
     UNKNOWN_PHOTO_LIMITS,
 )
@@ -835,8 +836,8 @@ class Camera(ABC):
         for face in faces:
             self._act_on_face(face)
 
-            self._seed_capture_history(
-                (face.get("name") or "Unknown").strip() or "Unknown")
+            name = (face.get("name") or "Unknown").strip() or "Unknown"
+            self._seed_capture_history(name)
             cluster_size, cluster_trained = self._cluster_state_for(face)
             decision = self._capture_policy.evaluate(
                 face,
@@ -854,6 +855,9 @@ class Camera(ABC):
                 snapshot_path = self._save_face_snapshot(
                     frame, face.get("location", {})
                 )
+                if snapshot_path is None and decision.uses_daily_limit:
+                    self._capture_policy.photo_not_saved(
+                        name, self.camera_id or "unknown")
             else:
                 # Periodically, at a level that is actually visible. This was
                 # debug-only, so an installation where every capture was being
@@ -910,8 +914,8 @@ class Camera(ABC):
                         FaceDetectionEvent.detected_at > utcnow() - timedelta(days=1),
                     )
                     .order_by(FaceDetectionEvent.detected_at.desc())
-                    # Enough to know the daily limit is spent.
-                    .limit(self._capture_policy.settings.unknown_photos_per_day)
+                    # Not the current limit, which can be raised later today.
+                    .limit(MAX_UNKNOWN_PHOTOS_PER_DAY)
                     .all()
                 )
         except Exception as e:

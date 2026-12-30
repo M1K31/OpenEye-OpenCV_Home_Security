@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
+from backend.core.capture_policy import MAX_UNKNOWN_PHOTOS_PER_DAY
+
 
 class PersonBase(BaseModel):
     """Base schema for a person"""
@@ -148,7 +150,7 @@ class FaceSettings(BaseModel):
         None, ge=5, le=3600,
         description="Seconds between photos of a person nobody has identified")
     unknown_photos_per_day: Optional[int] = Field(
-        None, ge=1, le=5000,
+        None, ge=1, le=MAX_UNKNOWN_PHOTOS_PER_DAY,
         description="Photos a day of each unidentified person, on each camera")
 
 

@@ -21,6 +21,7 @@ produces: the automation, the notification, and a lightweight sighting row
 recording who was seen, where, and when.
 """
 
+import itertools
 import logging
 import time
 from collections import deque
@@ -37,6 +38,8 @@ MODE_ALL_FACES = "all_faces"
 
 UNKNOWN_NAME = "Unknown"
 DAY_SECONDS = 24 * 60 * 60
+# The highest daily limit somebody can choose.
+MAX_UNKNOWN_PHOTOS_PER_DAY = 5000
 
 
 @dataclass
@@ -132,6 +135,7 @@ class CaptureDecision:
     capture: bool
     record_sighting: bool
     reason: str
+    uses_daily_limit: bool = False
 
 
 @dataclass
@@ -162,6 +166,7 @@ class CapturePolicy:
     def __init__(self, settings: Optional[CaptureSettings] = None):
         self.settings = settings or CaptureSettings()
         self._tracks: Dict[str, _Track] = {}
+        self._track_numbers = itertools.count()
         self._last_capture: Dict[str, float] = {}
         self._last_sighting: Dict[str, float] = {}
         # When each unidentified person was photographed in the last day.
@@ -207,7 +212,8 @@ class CapturePolicy:
             if self._overlaps(track.box, box):
                 return key
 
-        return f"box:{now:.3f}"
+        # Numbered, because faces in one frame are seen at the same moment.
+        return f"box:{next(self._track_numbers)}"
 
     def _prune(self, now: float) -> None:
         """Forget tracks nothing has continued, so the dictionary cannot grow."""
@@ -343,7 +349,8 @@ class CapturePolicy:
                     False, sighting, "unconfirmed identity, daily photo limit reached")
             self._note_unknown_photo(name, camera_id, now)
             return CaptureDecision(
-                True, sighting, "unconfirmed identity — keeping photos to review")
+                True, sighting, "unconfirmed identity — keeping photos to review",
+                uses_daily_limit=True)
 
         if borderline:
             # After the persistence gate on purpose. A doubtful match should not
@@ -414,12 +421,14 @@ class CapturePolicy:
                 True, sighting,
                 f"cluster holds {cluster_face_count} faces but has not been "
                 f"trained into a profile yet",
+                uses_daily_limit=True,
             )
 
         refused = self._refuse_nameless(track, camera_id, now)
         if refused:
             return refused
-        return CaptureDecision(True, sighting, "new or under-represented face")
+        return CaptureDecision(True, sighting, "new or under-represented face",
+                               uses_daily_limit=True)
 
     # ----------------------------------------------------------------- helpers
 
@@ -458,6 +467,17 @@ class CapturePolicy:
     def _note_unknown_photo(self, name: str, camera_id: str, now: float) -> None:
         self._note_capture(name, camera_id, now)
         self._unknown_photos.setdefault(self._scope(name, camera_id), deque()).append(now)
+
+    def photo_not_saved(self, name: str, camera_id: str) -> None:
+        """
+        Give back the place in the daily limit of the photo just decided on.
+
+        The wait before the next one still applies, so a full disk is not tried
+        again on every pass.
+        """
+        photos = self._unknown_photos.get(self._scope(name, camera_id))
+        if photos:
+            photos.pop()
 
     def seed_photos(self, name: str, camera_id: str, taken: Iterable[float]) -> None:
         """

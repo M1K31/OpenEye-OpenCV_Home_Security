@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from backend.core import camera_manager
+from backend.core import camera_manager, capture_policy
 from backend.core.capture_policy import CapturePolicy, CaptureSettings
 from backend.core.timeutil import utcnow
 from backend.database import crud, models
@@ -113,3 +113,39 @@ def test_the_limits_can_be_changed_and_reach_running_cameras(
     assert client.put("/api/faces/settings", headers=admin_auth_headers,
                       json={"detection_method": "hog"}).json()["unknown_photos_per_day"] == 50
     assert save(unknown_photos_per_day=0).status_code == 422
+
+
+@pytest.mark.parametrize("name,photos", [("unknown1", 1), ("Unknown", 2)])
+def test_photos_that_could_not_be_saved_do_not_use_up_the_day(
+        camera, monkeypatch, name, photos):
+    clock, attempts = [0.0], []
+    saved_as = [None]
+    monkeypatch.setattr(capture_policy.time, "time", lambda: clock[0])
+    camera.face_capture_mode = "system_default"
+    camera._act_on_face = camera._create_face_detection_event = lambda *a, **k: None
+    camera._cluster_state_for = lambda face: (None, None)
+    camera._save_face_snapshot = lambda *a: attempts.append(clock[0]) or saved_as[0]
+
+    def seen(*tops):
+        camera._handle_detected_faces(None, [{"name": name, "location": {
+            "top": top, "left": 0, "bottom": top + 80, "right": 80}} for top in tops])
+        clock[0] += 2
+
+    for _ in range(300):
+        seen(0)
+    assert len(attempts) == 10  # a full disk is not tried again on every pass
+
+    attempts.clear()
+    saved_as[0] = "/data/snapshots/x.jpg"
+    clock[0] += 60
+    for _ in range(5):
+        seen(0, 400)
+    # Two faces with no name are two people. Two called unknown1 are one.
+    assert len(attempts) == photos
+
+
+def test_raising_the_limit_counts_every_photo_already_taken_today(camera, db_session):
+    photographed(db_session, range(10, 90, 10))
+    camera._seed_capture_history("unknown1")
+    camera._capture_policy.settings.unknown_photos_per_day = 8
+    assert next_photo(camera) is False
