@@ -886,6 +886,7 @@ class FaceClusteringService:
 
         unknown_faces, known_faces = self.get_all_faces_for_clustering(db)
         all_faces = unknown_faces + known_faces
+        self.examined = {face.id for face in all_faces}
         
         total_unknown = len(unknown_faces)
         total_known = len(known_faces)
@@ -1766,7 +1767,7 @@ class FaceClusteringService:
         for name, total, in_cluster in db.query(
                 FaceDetectionEvent.person_name, func.count(FaceDetectionEvent.id),
                 func.count(FaceDetectionEvent.cluster_id),
-        ).filter(FaceDetectionEvent.person_name.like("unknown%")
+        ).filter(FaceDetectionEvent.person_name.ilike("unknown%")
                  ).group_by(FaceDetectionEvent.person_name):
             if _is_unnamed(name):
                 total_unknown += total

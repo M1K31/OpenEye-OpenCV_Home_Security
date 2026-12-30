@@ -653,9 +653,20 @@ class FaceRecognitionManager:
         except Exception as e:
             logger.error(f"Error saving encodings: {e}")
 
-    def load_encodings(self):
+    def saved_faces(self) -> Tuple[List[np.ndarray], List[str]]:
         """
-        Load face encodings from the JSON store.
+        The encodings of the last finished training, and whose each one is.
+
+        The lists in memory change one after the other while training runs, so a
+        search that must not mix them up reads these.
+        """
+        data = self._read_encodings() or {}
+        return ([np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])],
+                data.get("names", []))
+
+    def _read_encodings(self) -> Optional[dict]:
+        """
+        Read the JSON store, or return None if there is none that can be read.
 
         Legacy ``.pkl`` files are intentionally NOT deserialized: calling
         ``pickle.load`` on a writable data file is a code-execution vector
@@ -673,12 +684,22 @@ class FaceRecognitionManager:
                 )
             else:
                 logger.info("No existing encodings file found")
-            return
+            return None
 
         try:
             with open(json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                return json.load(f)
+        except (OSError, ValueError) as e:
+            logger.error(f"Error loading encodings: {e}")
+            return None
 
+    def load_encodings(self):
+        """Load face encodings from the JSON store."""
+        data = self._read_encodings()
+        if data is None:
+            return
+
+        try:
             self.known_face_encodings = [
                 np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])
             ]

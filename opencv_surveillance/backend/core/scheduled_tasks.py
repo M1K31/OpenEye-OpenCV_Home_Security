@@ -369,11 +369,6 @@ class ScheduledTasksManager:
         from backend.core.retroactive_search import name_past_faces
 
         face_manager = get_face_manager()
-        face_manager.load_encodings()
-        if not face_manager.known_face_encodings:
-            return {"events_searched": 0, "events_updated": 0, "new_identifications": {},
-                    "errors": 0, "message": "No known faces to search for"}
-
         with get_db_context() as db:
             return name_past_faces(
                 db, face_manager,

@@ -189,7 +189,7 @@ class ClusteringScheduler:
             try:
                 if self._enough_new_faces(service.faces_waiting(db)):
                     logger.info("Auto-clustering triggered")
-                    self._cluster(db, service, now)
+                    self.cluster(db, service, now)
                 elif self._newest_known_photo(db) != self._refreshed_to:
                     with clustering_run():
                         newest = self._newest_known_photo(db)
@@ -229,11 +229,13 @@ class ClusteringScheduler:
             cluster_known_faces=self.cluster_known_faces,
         )
 
-    def _cluster(self, db, service: FaceClusteringService, now: datetime) -> dict:
-        """One clustering run, counted in the statistics."""
+    def cluster(self, db, service: FaceClusteringService, now: Optional[datetime] = None,
+                recalculate: bool = False) -> dict:
+        """One clustering run, scheduled or asked for, counted in the statistics."""
+        now = now or datetime.now()
         newest = self._newest_known_photo(db)
         try:
-            result = service.cluster_unknown_faces(db, recalculate=False)
+            result = service.cluster_unknown_faces(db, recalculate=recalculate)
         except ClusteringBusy:
             raise
         except Exception:
@@ -243,7 +245,10 @@ class ClusteringScheduler:
             raise
 
         self.last_run_time = self._last_check = now
-        self._left_over = set(service.faces_waiting(db))
+        # A stricter run than the schedule's may leave faces the schedule can match.
+        if service.eps >= self.eps and service.min_samples <= self.min_samples:
+            self._left_over |= service.examined
+        self._left_over &= set(self._service().faces_waiting(db))
         if result.get("people_refreshed"):
             self._refreshed_to = newest
         self.statistics["total_runs"] += 1
@@ -269,7 +274,7 @@ class ClusteringScheduler:
         def run():
             with get_db_context() as db:
                 try:
-                    return self._cluster(db, self._service(), datetime.now())
+                    return self.cluster(db, self._service())
                 except ClusteringBusy as e:
                     busy = e  # raised below: it is an answer, not a database error
             raise busy

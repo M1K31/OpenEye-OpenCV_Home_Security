@@ -4,12 +4,16 @@
 
 import asyncio
 import contextlib
+from datetime import datetime, timedelta
 
+import numpy as np
 import pytest
+from sqlalchemy import text
 
 from backend.core import clustering_scheduler
 from backend.core.clustering_scheduler import ClusteringScheduler
 from backend.core.face_clustering import FaceClusteringService, clustering_run
+from backend.core.timeutil import utcnow
 from backend.database import crud, models
 
 
@@ -92,3 +96,35 @@ def test_grouped_faces_count_as_grouped(db_session):
     stats = FaceClusteringService().get_statistics(db_session)
     assert (stats["total_unknown_faces"], stats["clustered_faces"],
             stats["unclustered_faces"], stats["clustering_rate"]) == (4, 3, 1, 75.0)
+
+
+@pytest.mark.parametrize("eps, expected_runs", [(0.5, 1), (0.3, 2)])
+def test_faces_a_person_already_tried_to_group_do_not_start_a_run(
+        post, scheduler, db_session, monkeypatch, eps, expected_runs):
+    """Unless they were compared more strictly than the schedule would."""
+    for i in range(12):
+        encoding = np.zeros(128)
+        encoding[i] = 5.0
+        db_session.add(models.FaceDetectionEvent(
+            person_name="Unknown", confidence=0.9, detected_at=utcnow(),
+            face_encoding=FaceClusteringService().encode_face_encoding(encoding)))
+    db_session.commit()
+    runs = []
+    real = FaceClusteringService.cluster_unknown_faces
+    monkeypatch.setattr(FaceClusteringService, "cluster_unknown_faces",
+                        lambda self, *a, **k: runs.append(1) or real(self, *a, **k))
+    post("cluster", json={"eps": eps})
+    asyncio.run(scheduler.check(datetime.now() + timedelta(hours=2)))
+    assert len(runs) == expected_runs
+
+
+def test_unknown_faces_are_counted_where_text_search_minds_capitals(db_session):
+    """PostgreSQL does. SQLite can be told to."""
+    db_session.add(models.FaceDetectionEvent(person_name="Unknown"))
+    db_session.commit()
+    db_session.execute(text("PRAGMA case_sensitive_like = ON"))
+    try:
+        statistics = FaceClusteringService().get_statistics(db_session)
+    finally:
+        db_session.execute(text("PRAGMA case_sensitive_like = OFF"))
+    assert statistics["total_unknown_faces"] == 1

@@ -215,3 +215,20 @@ def test_a_profile_that_could_not_be_refreshed_is_tried_again(
     for hour in range(3):
         check(scheduler, minutes=61 * hour)
     assert len(tries) == 2
+
+
+def test_a_face_that_arrives_during_a_run_is_still_new(scheduler, db_session, runs, monkeypatch):
+    add(db_session, 10, alike=False)
+    real = FaceClusteringService.refresh_people
+
+    def one_arrives(db):
+        add(db, 1, hours_ago=25, start=60)
+        return real(db)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FaceClusteringService, "refresh_people", staticmethod(one_arrives))
+        check(scheduler)
+    check(scheduler, minutes=61)
+    assert len(runs) == 2
+    check(scheduler, minutes=122)
+    assert len(runs) == 2

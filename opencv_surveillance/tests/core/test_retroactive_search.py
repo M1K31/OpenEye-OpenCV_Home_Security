@@ -15,7 +15,7 @@ from datetime import timedelta
 import numpy as np
 import pytest
 
-from backend.core import scheduled_tasks
+from backend.core import retroactive_search, scheduled_tasks
 from backend.core.face_clustering import FaceClusteringService, clustering_run
 from backend.core.timeutil import utcnow
 from backend.database import models
@@ -32,11 +32,15 @@ def face_like(value):
 
 
 @pytest.fixture
-def known(recogniser, monkeypatch):  # noqa: F811
-    recogniser.known_face_names[:] = ["Ana", "Ben"]
-    recogniser.known_face_encodings[:] = [face_like(0.0), face_like(5.0)]
-    monkeypatch.setattr(recogniser, "load_encodings", lambda: None, raising=False)
+def known(recogniser):  # noqa: F811
+    train(recogniser, Ana=0.0, Ben=5.0)
     return recogniser
+
+
+def train(recogniser, **people):  # noqa: F811
+    recogniser.known_face_names = list(people)
+    recogniser.known_face_encodings = [face_like(value) for value in people.values()]
+    recogniser.save_encodings()
 
 
 def add(db, value, name="Unknown", hours_ago=1, **extra):
@@ -82,7 +86,7 @@ def test_the_strictness_is_respected(known, search, db_session):
 
 
 def test_a_face_nearer_somebody_else_is_not_taken(known, search, db_session):
-    known.known_face_encodings[1] = face_like(0.3)
+    train(known, Ana=0.0, Ben=0.3)
     face = add(db_session, 0.3)
     assert search("Ana")["matches_found"] == 0
     assert name_of(db_session, face) == "Unknown"
@@ -122,8 +126,9 @@ def test_the_scheduled_search_leaves_names_people_chose(known, db_session, monke
 
 def test_the_scheduled_search_does_not_hold_up_the_app(known, db_session, monkeypatch):
     threads = []
-    monkeypatch.setattr(known, "load_encodings",
-                        lambda: threads.append(threading.current_thread()), raising=False)
+    real = retroactive_search.name_past_faces
+    monkeypatch.setattr(retroactive_search, "name_past_faces", lambda *a, **k: (
+        threads.append(threading.current_thread()), real(*a, **k))[1])
     run_task(db_session, monkeypatch)
     assert threads and threads[0] is not threading.main_thread()
 
@@ -152,3 +157,14 @@ def test_the_scheduled_search_waits_for_faces_to_be_grouped(known, db_session, m
     searched.set()
     thread.join()
     assert (overlapped, result["events_updated"]) == ([False], 1)
+
+
+def test_a_search_during_training_uses_the_last_finished_training(known, search, db_session):
+    """Training empties both lists and refills them, so they can disagree."""
+    face = add(db_session, 5.0)
+    known.known_face_names = ["Ana"]
+    known.known_face_encodings = [face_like(5.0)]
+    assert search("Ana")["matches_found"] == 0
+    assert search("Ben")["matches_found"] == 1
+    assert name_of(db_session, face) == "Ben"
+    assert known.known_face_names == ["Ana"], "the training under way is left alone"

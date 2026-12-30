@@ -42,8 +42,11 @@ def _name_past_faces(db, face_manager, hours_back, max_events, tolerance, person
     from backend.core.face_clustering import FaceClusteringService
 
     decode = FaceClusteringService().decode_face_encoding
-    known = np.array(face_manager.known_face_encodings)
-    names = list(face_manager.known_face_names)
+    encodings, names = face_manager.saved_faces()
+    if not encodings:
+        return {"events_searched": 0, "events_updated": 0, "new_identifications": {},
+                "errors": 0, "message": "No known faces to search for"}
+    known = np.array(encodings)
     person_ids = {name: id for id, name in db.query(Person.id, Person.name)}
 
     faces = db.query(FaceDetectionEvent).filter(

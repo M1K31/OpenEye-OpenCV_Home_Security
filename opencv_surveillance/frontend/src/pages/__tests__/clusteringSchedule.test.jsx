@@ -2,7 +2,7 @@
 // This file is part of OpenEye-OpenCV_Home_Security
 
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import apiClient from '../../api/apiClient';
@@ -28,6 +28,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const saveInterval = async (minutes) => {
   show(<FaceClusteringPage />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save schedule' })).toBeEnabled());
   fireEvent.change(await screen.findByLabelText('Minutes between checks'), { target: { value: minutes } });
   fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }));
 };
@@ -47,6 +48,28 @@ it('says so when the schedule was not saved', async () => {
 
   expect(await screen.findByText(/Not allowed/)).toBeInTheDocument();
   expect(screen.getByText(/every 60 minutes/)).toBeInTheDocument();
+});
+
+it('cannot be edited until the stored schedule is known', async () => {
+  let answer;
+  apiClient.get.mockImplementation((url) => (url === '/clusters/scheduler/status'
+    ? new Promise((resolve) => { answer = resolve; })
+    : Promise.reject(new Error('not needed here'))));
+  show(<FaceClusteringPage />);
+  expect(await screen.findByLabelText('Minutes between checks')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+
+  answer({ data: { interval_minutes: 180, min_faces_threshold: 25 } });
+  await waitFor(() => expect(screen.getByLabelText('Minutes between checks')).toBeEnabled());
+  expect(screen.getByLabelText('Minutes between checks')).toHaveValue(180);
+});
+
+it('says so when the stored schedule could not be loaded', async () => {
+  apiClient.get.mockRejectedValue({ response: { data: { detail: 'Database is locked' } } });
+  show(<FaceClusteringPage />);
+
+  expect(await screen.findByText(/schedule could not be loaded.*Database is locked/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
 });
 
 it('searches past events at the address the server answers', async () => {

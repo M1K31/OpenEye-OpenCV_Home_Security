@@ -212,8 +212,7 @@ def search_for_person(
         )
 
     face_manager = get_face_manager()
-    face_manager.load_encodings()
-    trained = face_manager.known_face_names.count(person_name)
+    trained = face_manager.saved_faces()[1].count(person_name)
     if not trained:
         raise HTTPException(
             status_code=404,

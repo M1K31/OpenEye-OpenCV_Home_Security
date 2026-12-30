@@ -166,7 +166,8 @@ def cluster_unknown_faces(
             cluster_known_faces=request.cluster_known_faces if request.cluster_known_faces is not None else True
         )
         
-        result = service.cluster_unknown_faces(db, recalculate=request.recalculate)
+        result = get_clustering_scheduler().cluster(
+            db, service, recalculate=request.recalculate)
         return ClusteringResponse(**result)
 
     except ClusteringBusy as e:

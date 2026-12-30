@@ -53,7 +53,8 @@ const FaceClusteringPage = () => {
     min_faces_threshold: 10,
     is_running: false
   });
-  const [schedulerLoading, setSchedulerLoading] = useState(false);
+  // True until the stored settings are known, so that saving cannot replace them unseen.
+  const [schedulerLoading, setSchedulerLoading] = useState(true);
   const [schedule, setSchedule] = useState({ interval_minutes: 60, min_faces_threshold: 10 });
   const [scheduleError, setScheduleError] = useState(null);
 
@@ -77,8 +78,10 @@ const FaceClusteringPage = () => {
         interval_minutes: status.interval_minutes ?? 60,
         min_faces_threshold: status.min_faces_threshold ?? 10
       });
+      setSchedulerLoading(false);
     } catch (err) {
       logger.error('Failed to load scheduler settings:', err);
+      setScheduleError(`The schedule could not be loaded. Reload the page to try again. (${describeApiError(err)})`);
     }
   };
 
@@ -111,7 +114,7 @@ const FaceClusteringPage = () => {
       }));
     } catch (err) {
       logger.error('Failed to save the clustering schedule:', err);
-      setScheduleError(describeApiError(err));
+      setScheduleError(`Not saved: ${describeApiError(err)}`);
     } finally {
       setSchedulerLoading(false);
     }
@@ -446,6 +449,7 @@ const FaceClusteringPage = () => {
             helperText="5 to 1440. Longer uses less of the computer"
             value={schedule.interval_minutes}
             onChange={(e) => setSchedule(prev => ({ ...prev, interval_minutes: e.target.value }))}
+            disabled={schedulerLoading}
             fullWidth
           />
           <TextField
@@ -454,13 +458,14 @@ const FaceClusteringPage = () => {
             helperText="2 to 1000"
             value={schedule.min_faces_threshold}
             onChange={(e) => setSchedule(prev => ({ ...prev, min_faces_threshold: e.target.value }))}
+            disabled={schedulerLoading}
             fullWidth
           />
           <Button variant="secondary" onClick={handleSaveSchedule} disabled={schedulerLoading}>
             Save schedule
           </Button>
         </div>
-        {scheduleError && <p className="schedule-error" role="alert">Not saved: {scheduleError}</p>}
+        {scheduleError && <p className="schedule-error" role="alert">{scheduleError}</p>}
         {schedulerSettings.is_running && (
           <div className="scheduler-status">
             <span className="status-indicator active"></span>
