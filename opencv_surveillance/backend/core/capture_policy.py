@@ -26,7 +26,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque, Dict, Iterable, Optional, Tuple
+from typing import Deque, Dict, Iterable, List, Optional, Tuple
 
 from backend.core.person_names import AUTO_UNKNOWN_NAME
 
@@ -175,22 +175,54 @@ class CapturePolicy:
     # ---------------------------------------------------------------- tracking
 
     @staticmethod
-    def _overlaps(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> bool:
+    def _box(face: dict) -> Tuple[int, int, int, int]:
+        location = face.get("location") or {}
+        return (
+            int(location.get("top", 0)), int(location.get("right", 0)),
+            int(location.get("bottom", 0)), int(location.get("left", 0)),
+        )
+
+    @staticmethod
+    def _overlap(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> float:
+        """How much of the smaller face box lies in the other, from 0 to 1."""
+        at, ar, ab, al = a
+        bt, br, bb, bl = b
+        if ar <= bl or br <= al or ab <= bt or bb <= at:
+            return 0.0
+
+        overlap = (min(ar, br) - max(al, bl)) * (min(ab, bb) - max(at, bt))
+        smaller = min(max(1, (ar - al) * (ab - at)), max(1, (br - bl) * (bb - bt)))
+        return overlap / smaller
+
+    def _closest_track(self, box: Tuple[int, int, int, int],
+                       now: float) -> Tuple[float, Optional[str]]:
         """
-        Whether two face boxes are plausibly the same face one pass apart.
+        The nameless track a face most plausibly continues, and how well it fits.
 
         Generous on purpose: a person walking moves noticeably between passes,
         and treating that as a new face would reset the confirmation count and
         mean real people were never captured at all.
-        """
-        at, ar, ab, al = a
-        bt, br, bb, bl = b
-        if ar <= bl or br <= al or ab <= bt or bb <= at:
-            return False
 
-        overlap = (min(ar, br) - max(al, bl)) * (min(ab, bb) - max(at, bt))
-        smaller = min(max(1, (ar - al) * (ab - at)), max(1, (br - bl) * (bb - bt)))
-        return overlap / smaller >= 0.2
+        A track already seen at this moment belongs to another face in the same
+        frame. Two people standing close together overlap too.
+        """
+        gap = self.settings.motion_sticky_seconds
+        fits = [(self._overlap(track.box, box), key)
+                for key, track in self._tracks.items()
+                if key.startswith("box:") and track.last_seen != now
+                and now - track.last_seen <= gap]
+        fit, key = max(fits, default=(0.0, None))
+        return (fit, key) if fit >= 0.2 else (0.0, None)
+
+    def familiar_first(self, faces: List[dict], now: float) -> List[dict]:
+        """
+        One frame's faces, those that best continue a track before newcomers.
+
+        Otherwise somebody stepping up beside a stranger could take over their
+        track, and be passed over as photographed a moment ago.
+        """
+        return sorted(faces, reverse=True,
+                      key=lambda face: self._closest_track(self._box(face), now)[0])
 
     def _track_key(self, face: dict, box: Tuple[int, int, int, int], now: float) -> str:
         """
@@ -203,14 +235,9 @@ class CapturePolicy:
         if name != UNKNOWN_NAME:
             return f"name:{name}"
 
-        gap = self.settings.motion_sticky_seconds
-        for key, track in self._tracks.items():
-            if not key.startswith("box:"):
-                continue
-            if now - track.last_seen > gap:
-                continue
-            if self._overlaps(track.box, box):
-                return key
+        _, key = self._closest_track(box, now)
+        if key:
+            return key
 
         # Numbered, because faces in one frame are seen at the same moment.
         return f"box:{next(self._track_numbers)}"
@@ -256,15 +283,11 @@ class CapturePolicy:
                 unconfirmed, system-named person keeps a photo a minute, because
                 those are the faces somebody still has to identify — and a face
                 cannot be identified from a record that kept no picture of it.
-            now: injected clock, for tests
+            now: when the frame was taken, the same for every face in it
         """
         now = time.time() if now is None else now
         name = (face.get("name") or UNKNOWN_NAME).strip() or UNKNOWN_NAME
-        location = face.get("location") or {}
-        box = (
-            int(location.get("top", 0)), int(location.get("right", 0)),
-            int(location.get("bottom", 0)), int(location.get("left", 0)),
-        )
+        box = self._box(face)
 
         self._prune(now)
 

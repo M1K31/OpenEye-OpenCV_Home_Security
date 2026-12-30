@@ -833,7 +833,8 @@ class Camera(ABC):
         if not faces:
             return
 
-        for face in faces:
+        now = time.time()
+        for face in self._capture_policy.familiar_first(faces, now):
             self._act_on_face(face)
 
             name = (face.get("name") or "Unknown").strip() or "Unknown"
@@ -848,6 +849,7 @@ class Camera(ABC):
                 cluster_id=face.get("cluster_id"),
                 person_confirmed=self._is_person_confirmed(
                     (face.get("name") or "").strip()),
+                now=now,
             )
 
             snapshot_path = None

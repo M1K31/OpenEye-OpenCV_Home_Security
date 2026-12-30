@@ -44,6 +44,17 @@ it('does not claim to save an empty limit', async () => {
   expect(screen.queryByText(/updated successfully/)).toBeNull();
 });
 
+it('keeps what is typed while a save is on its way', async () => {
+  let answer;
+  apiClient.put.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  const limit = await save('151');
+  const interval = screen.getByLabelText(/Seconds between photos/);
+  fireEvent.change(interval, { target: { value: '90' } });
+  answer({ data: { ...stored, unknown_photos_per_day: 150 } });
+  await waitFor(() => expect(limit).toHaveValue(150));
+  expect(interval).toHaveValue(90);
+});
+
 it('shows the limits that were stored', async () => {
   const limit = await save('151');
   await waitFor(() => expect(limit).toHaveValue(150));

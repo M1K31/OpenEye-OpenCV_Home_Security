@@ -501,7 +501,11 @@ const FaceManagementPage = ({ embedded = false }) => {
     setLoading(true);
     try {
       const response = await apiClient.put('/faces/settings', settings);
-      setSettings(response.data);
+      // Show what was stored, but keep anything typed since.
+      setSettings(current => ({
+        ...response.data,
+        ...Object.fromEntries(Object.entries(current).filter(([name, value]) => value !== settings[name])),
+      }));
       showMessage('Settings updated successfully', 'success');
     } catch (error) {
       showMessage('Error updating settings: ' + describeApiError(error), 'error');

@@ -145,6 +145,28 @@ def test_photos_that_could_not_be_saved_do_not_use_up_the_day(
     assert len(attempts) == photos
 
 
+@pytest.mark.parametrize("newcomer_first", [False, True])
+def test_somebody_who_joins_a_stranger_is_photographed_too(
+        camera, monkeypatch, newcomer_first):
+    """Their faces overlap, and one was photographed a moment ago."""
+    clock, saved = [0.0], []
+    monkeypatch.setattr(capture_policy.time, "time", lambda: clock[0])
+    camera.face_capture_mode = "system_default"
+    camera._act_on_face = camera._create_face_detection_event = lambda *a, **k: None
+    camera._cluster_state_for = lambda face: (None, None)
+    camera._save_face_snapshot = lambda frame, box: saved.append(box["left"]) or "/x.jpg"
+
+    def seen(*lefts):
+        camera._handle_detected_faces(None, [{"name": "Unknown", "location": {
+            "top": 0, "left": left, "bottom": 80, "right": left + 80}} for left in lefts])
+        clock[0] += 2
+
+    seen(0)
+    for _ in range(5):
+        seen(*([60, 2] if newcomer_first else [2, 60]))
+    assert saved == [0, 60]
+
+
 def test_raising_the_limit_counts_every_photo_already_taken_today(camera, db_session):
     photographed(db_session, range(10, 90, 10))
     camera._seed_capture_history("unknown1")
