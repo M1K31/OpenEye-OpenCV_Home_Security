@@ -3,8 +3,9 @@
 """The photo limits survive a restart, follow a rename, and can be changed."""
 
 import contextlib
+import ctypes
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -57,17 +58,27 @@ def test_yesterdays_photos_do_not_count(camera, db_session):
     assert next_photo(camera) is True
 
 
-@pytest.mark.parametrize("zone", ["America/New_York", "Asia/Tokyo"])
-def test_a_known_persons_day_is_right_in_any_time_zone(camera, db_session, monkeypatch, zone):
+def apply_time_zone():
+    """Make this process take up a changed TZ. Python has no tzset on Windows."""
+    if hasattr(time, "tzset"):
+        time.tzset()
+    else:
+        ctypes.CDLL("ucrtbase")._tzset()
+
+
+# Spelled this way because Windows does not know names like Asia/Tokyo.
+@pytest.mark.parametrize("zone,hours", [("EST5", -5), ("JST-9", 9)])
+def test_a_known_persons_day_is_right_in_any_time_zone(camera, db_session, monkeypatch, zone, hours):
     monkeypatch.setenv("TZ", zone)
-    time.tzset()
+    apply_time_zone()
     try:
+        assert datetime.now().astimezone().utcoffset() == timedelta(hours=hours)
         photographed(db_session, [20 * 60], name="Ana")
         assert next_photo(camera, "Ana") is False
         assert next_photo(camera, "Ana", at=time.time() + 5 * 3600) is True
     finally:
         monkeypatch.undo()
-        time.tzset()
+        apply_time_zone()
 
 
 def test_naming_somebody_takes_effect_without_a_restart(camera, db_session, monkeypatch):
