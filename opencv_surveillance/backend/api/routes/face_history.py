@@ -18,9 +18,10 @@ from backend.core.auth import get_current_active_user, get_current_user_media
 from backend.database import crud, models
 from backend.core.performance import paginate, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from backend.api.schemas.pagination import PaginatedResponse
+from backend.core.person_changes import delete_detections
+from backend.core.person_names import resolve_person_name
 # One implementation of enrolment, shared with the startup repair so the
 # two can never drift apart.
-from backend.core.person_names import resolve_person_name
 from backend.core.face_enrolment import enrol_detections as _enrol_detections
 from pydantic import BaseModel, Field
 
@@ -80,52 +81,6 @@ class BulkFaceReassignRequest(BaseModel):
 class BulkFaceDeleteRequest(BaseModel):
     """Schema for bulk face detection deletion"""
     face_ids: List[int] = Field(..., description="List of face detection event IDs to delete")
-
-
-def _remove_snapshot_file(snapshot_path: Optional[str]) -> bool:
-    """
-    Delete a detection's snapshot from disk. Returns True if a file was removed.
-
-    Snapshot paths are stored inconsistently — some absolute, some rooted at
-    "/data/snapshots/...", some bare filenames — because they were written by
-    different code paths over time. Rather than trust the stored string, resolve
-    it against the configured snapshots directory and refuse anything that lands
-    outside it: a path from the database should never be able to direct a delete
-    at an arbitrary location on disk.
-    """
-    if not snapshot_path:
-        return False
-
-    try:
-        from backend.core.paths import paths
-
-        snap_root = os.path.realpath(str(paths.snapshots_dir))
-        raw = str(snapshot_path).replace("\\", "/")
-
-        marker = "data/snapshots/"
-        idx = raw.rfind(marker)
-        relative = raw[idx + len(marker):] if idx != -1 else os.path.basename(raw)
-
-        candidate = os.path.realpath(os.path.join(snap_root, relative))
-
-        # Containment check, not decoration: without it a stored value of
-        # "../../etc/something" would escape the snapshots directory.
-        if not candidate.startswith(snap_root + os.sep):
-            logger.warning(
-                "Refusing to delete snapshot outside the snapshots directory: %r",
-                snapshot_path)
-            return False
-
-        if os.path.isfile(candidate):
-            os.remove(candidate)
-            return True
-        return False
-
-    except Exception as e:
-        # A missing or unreadable file must not fail the database deletion; the
-        # row is the thing that matters, the file is best-effort cleanup.
-        logger.warning("Could not remove snapshot %r: %s", snapshot_path, e)
-        return False
 
 
 # Pydantic Models for Responses
@@ -588,42 +543,16 @@ def delete_face_detection(
         raise HTTPException(status_code=404, detail=f"Face detection {face_id} not found")
 
     cluster_id = face_event.cluster_id
-    snapshot = face_event.snapshot_path
-    old_person = face_event.person_name
-
-    db.delete(face_event)
-
-    # Keep the owning cluster's count honest, exactly as bulk-reassign does.
-    if cluster_id:
-        remaining = db.query(models.FaceDetectionEvent).filter(
-            models.FaceDetectionEvent.cluster_id == cluster_id
-        ).count()
-        if remaining <= 0:
-            db.query(models.FaceCluster).filter(
-                models.FaceCluster.id == cluster_id
-            ).delete(synchronize_session=False)
-        else:
-            db.query(models.FaceCluster).filter(
-                models.FaceCluster.id == cluster_id
-            ).update({models.FaceCluster.face_count: remaining},
-                     synchronize_session=False)
-
-    db.commit()
-
-    removed_file = _remove_snapshot_file(snapshot)
-    if old_person and old_person != "Unknown":
-        from backend.core.person_reassignment import rebuild_gallery, prune_orphaned_placeholders
-        rebuild_gallery(old_person, db, dry_run=False)
-        prune_orphaned_placeholders(db, dry_run=False)
+    removed = delete_detections(db, models.FaceDetectionEvent.id == face_id)
 
     logger.info("Deleted face detection %s (cluster=%s, file_removed=%s)",
-                face_id, cluster_id, removed_file)
+                face_id, cluster_id, bool(removed.snapshots))
 
     return {
         "success": True,
         "message": f"Detection {face_id} deleted",
         "deleted_count": 1,
-        "file_removed": removed_file,
+        "file_removed": bool(removed.snapshots),
     }
 
 
@@ -643,55 +572,22 @@ def bulk_delete_face_detections(
     if not request.face_ids:
         raise HTTPException(status_code=400, detail="No face IDs provided")
 
-    face_events = db.query(models.FaceDetectionEvent).filter(
-        models.FaceDetectionEvent.id.in_(request.face_ids)
-    ).all()
-
-    if not face_events:
+    removed = delete_detections(
+        db, models.FaceDetectionEvent.id.in_(request.face_ids))
+    if not removed.detections:
         raise HTTPException(status_code=404, detail="No matching faces found")
-
-    affected_clusters = {f.cluster_id for f in face_events if f.cluster_id}
-    affected_people = {f.person_name for f in face_events if f.person_name and f.person_name != "Unknown"}
-    snapshots = [f.snapshot_path for f in face_events]
-    deleted_count = len(face_events)
-
-    db.query(models.FaceDetectionEvent).filter(
-        models.FaceDetectionEvent.id.in_(request.face_ids)
-    ).delete(synchronize_session=False)
-
-    for cluster_id in affected_clusters:
-        remaining = db.query(models.FaceDetectionEvent).filter(
-            models.FaceDetectionEvent.cluster_id == cluster_id
-        ).count()
-        if remaining <= 0:
-            db.query(models.FaceCluster).filter(
-                models.FaceCluster.id == cluster_id
-            ).delete(synchronize_session=False)
-        else:
-            db.query(models.FaceCluster).filter(
-                models.FaceCluster.id == cluster_id
-            ).update({models.FaceCluster.face_count: remaining},
-                     synchronize_session=False)
-
-    db.commit()
-
-    files_removed = sum(1 for s in snapshots if _remove_snapshot_file(s))
-    if affected_people:
-        from backend.core.person_reassignment import rebuild_gallery, prune_orphaned_placeholders
-        for person_name in affected_people:
-            rebuild_gallery(person_name, db, dry_run=False)
-        prune_orphaned_placeholders(db, dry_run=False)
+    deleted_count = removed.detections
 
     not_found = len(request.face_ids) - deleted_count
 
     logger.info("Bulk-deleted %s detection(s); %s snapshot file(s) removed",
-                deleted_count, files_removed)
+                deleted_count, removed.snapshots)
 
     return {
         "success": True,
         "message": f"Deleted {deleted_count} detection(s)",
         "deleted_count": deleted_count,
-        "files_removed": files_removed,
+        "files_removed": removed.snapshots,
         "errors": [f"{not_found} face(s) not found"] if not_found else [],
     }
 

@@ -14,7 +14,7 @@ from typing import List, Dict, Optional, Tuple
 from datetime import datetime
 from sklearn.cluster import DBSCAN
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 
 from backend.database.models import FaceDetectionEvent, FaceCluster
 
@@ -815,13 +815,17 @@ class FaceClusteringService:
         # Get all faces for clustering (both known and unknown)
         if recalculate:
             # Clear existing cluster assignments
+            # Except faces somebody confirmed: starting over is no reason to ask
+            # about those again.
             db.query(FaceDetectionEvent).filter(
-                FaceDetectionEvent.cluster_id.isnot(None)
-            ).update({"cluster_id": None})
+                FaceDetectionEvent.cluster_id.isnot(None),
+                FaceDetectionEvent.confirmed_at.is_(None),
+            ).update({"cluster_id": None}, synchronize_session=False)
 
             # Zero the counts this just invalidated.
             #
-            # Detaching every detection leaves every cluster holding nothing,
+            # Detaching detections leaves clusters holding nothing, or only what
+            # was confirmed,
             # but face_count is a stored column and kept whatever it last said.
             # Clusters were left claiming faces they no longer had — one
             # reported 503 against zero — which is wrong in the interface and
@@ -830,6 +834,12 @@ class FaceClusteringService:
             db.query(FaceCluster).filter(
                 FaceCluster.face_count != 0
             ).update({"face_count": 0}, synchronize_session=False)
+            for cluster_id, kept in db.query(
+                    FaceDetectionEvent.cluster_id, func.count(FaceDetectionEvent.id)
+            ).filter(FaceDetectionEvent.cluster_id.isnot(None)
+                     ).group_by(FaceDetectionEvent.cluster_id).all():
+                db.query(FaceCluster).filter(FaceCluster.id == cluster_id).update(
+                    {"face_count": kept}, synchronize_session=False)
 
             db.commit()
             logger.info(
@@ -1362,8 +1372,11 @@ class FaceClusteringService:
         # Guarded: only sweep when no OTHER cluster still claims that name. If
         # two clusters share a label, renaming one must not drag the other's
         # detections along.
+        #
+        # Never "Unknown": every face nobody has recognised carries it.
         swept_count = 0
-        if previous_label and previous_label != clean_name:
+        name_is_free = False
+        if previous_label and previous_label not in (clean_name, "Unknown"):
             others_with_label = db.query(FaceCluster).filter(
                 FaceCluster.label == previous_label,
                 FaceCluster.id != cluster_id,
@@ -1375,6 +1388,7 @@ class FaceClusteringService:
                     previous_label, others_with_label,
                 )
             else:
+                name_is_free = True
                 # or_(IS NULL, != id) rather than just != id.
                 #
                 # In SQL, NULL != 1 evaluates to NULL, not true, so a row with no
@@ -1397,6 +1411,10 @@ class FaceClusteringService:
 
         # Move the old gallery across rather than leaving a second copy.
         #
+        # Only when no other cluster has the old name, as above. Otherwise the
+        # uploads and encodings are still theirs, and their gallery and training
+        # only give up the faces that left.
+        #
         # Only snapshots were copied above, so the images that had already been
         # exported and TRAINED under the old name stayed where they were. The old
         # folder therefore survived every rename — 701 files in one case — still
@@ -1409,7 +1427,7 @@ class FaceClusteringService:
         # corresponding subdirectories and remove the emptied subdirectories so
         # `old_gallery.rmdir()` succeeds cleanly.
         images_moved = 0
-        if previous_label and previous_label != clean_name:
+        if name_is_free:
             from backend.core.gallery import uploaded_dir as _uploaded_dir
             old_gallery = paths.faces_dir / previous_label
             if old_gallery.is_dir() and old_gallery.resolve() != person_path.resolve():
@@ -1467,7 +1485,7 @@ class FaceClusteringService:
         # label, and answers with the OLD name until it finishes — which is the
         # window in which someone decides the rename did not work.
         encodings_renamed = 0
-        if previous_label and previous_label != clean_name:
+        if name_is_free:
             try:
                 face_manager = get_face_manager()
                 if hasattr(face_manager, "rename_person"):
@@ -1475,6 +1493,12 @@ class FaceClusteringService:
                         previous_label, clean_name).get("encodings_renamed", 0)
             except Exception as e:
                 logger.error("Could not rename encodings: %s", e)
+
+        if previous_label and not name_is_free and previous_label not in (clean_name, "Unknown"):
+            from backend.core import person_reassignment
+            person_reassignment.rebuild_gallery(
+                previous_label, db, dry_run=False, allow_empty=True)
+            person_reassignment.retrain_later([previous_label])
 
         training_result = None
         training_required = images_copied > 0  # Training needed if images were copied
@@ -1524,71 +1548,110 @@ class FaceClusteringService:
         Returns:
             Dictionary with operation result
         """
+        from backend.core import person_reassignment
+
+        cluster_ids = list(dict.fromkeys(cluster_ids))
         if len(cluster_ids) < 2:
             return {
                 "success": False,
                 "message": "Need at least 2 clusters to merge"
             }
-        
-        # Get all clusters
-        clusters = db.query(FaceCluster).filter(
-            FaceCluster.id.in_(cluster_ids)
-        ).all()
-        
-        if len(clusters) != len(cluster_ids):
+
+        found = {c.id: c for c in db.query(FaceCluster).filter(
+            FaceCluster.id.in_(cluster_ids)).all()}
+        if len(found) != len(cluster_ids):
             return {
                 "success": False,
                 "message": "One or more clusters not found"
             }
-        
-        # Use first cluster as target
-        target_cluster = clusters[0]
-        source_clusters = clusters[1:]
-        
-        # Collect all face encodings to recompute centroid
-        all_faces = []
-        for cluster in clusters:
-            faces = self.get_cluster_faces(db, cluster.id, limit=1000)
-            all_faces.extend(faces)
-        
-        # Recompute centroid
-        encodings = [self.decode_face_encoding(f.face_encoding) for f in all_faces if f.face_encoding]
-        if encodings:
-            new_centroid = np.mean(encodings, axis=0)
-            target_cluster.representative_encoding = self.encode_face_encoding(new_centroid)
-        
-        # Update target cluster statistics
-        target_cluster.face_count = len(all_faces)
-        target_cluster.avg_confidence = np.mean([f.confidence for f in all_faces])
-        target_cluster.last_seen_at = max([f.detected_at for f in all_faces])
-        target_cluster.updated_at = datetime.utcnow()
-        
-        if new_name:
-            target_cluster.label = new_name
-            target_cluster.is_identified = True
-        
-        # Move all faces from source clusters to target
-        total_moved = 0
-        for source_cluster in source_clusters:
-            moved = db.query(FaceDetectionEvent).filter(
-                FaceDetectionEvent.cluster_id == source_cluster.id
-            ).update({
-                "cluster_id": target_cluster.id
-            }, synchronize_session=False)
-            total_moved += moved
-            
-            # Delete source cluster
-            db.delete(source_cluster)
-        
-        db.commit()
-        
-        logger.info(f"Merged {len(source_clusters)} clusters into cluster {target_cluster.id} ({total_moved} faces)")
-        
+        clusters = [found[cluster_id] for cluster_id in cluster_ids]
+
+        # Which name survives. A chosen one beats a placeholder, and between two
+        # chosen ones only the user can decide.
+        chosen = [c for c in clusters if not _is_unnamed(c.label)]
+        if new_name and new_name.strip():
+            from backend.core.person_names import resolve_person_name
+            name = resolve_person_name(db, new_name)
+            if _is_unnamed(name):
+                return {"success": False, "message": "Invalid person name"}
+        elif len({c.label for c in chosen}) > 1:
+            return {
+                "success": False,
+                "message": "These clusters are different people: "
+                           f"{', '.join(sorted({c.label for c in chosen}))}. "
+                           "Enter the name to keep."
+            }
+        else:
+            name = chosen[0].label if chosen else None
+
+        target = chosen[0] if chosen else clusters[0]
+        sources = [cluster_id for cluster_id in cluster_ids if cluster_id != target.id]
+        in_merged = FaceDetectionEvent.cluster_id.in_(cluster_ids)
+
+        faces, confidence, last_seen = db.query(
+            func.count(FaceDetectionEvent.id), func.avg(FaceDetectionEvent.confidence),
+            func.max(FaceDetectionEvent.detected_at)).filter(in_merged).one()
+        if not faces:
+            return {"success": False, "message": "These clusters have no faces to merge"}
+
+        placeholders = [c.label for c in clusters if c.label and _is_unnamed(c.label)]
+        former = {n for (n,) in db.query(FaceDetectionEvent.person_name).filter(
+            in_merged).distinct()} | set(placeholders)
+
+        moved = db.query(FaceDetectionEvent).filter(
+            FaceDetectionEvent.cluster_id.in_(sources)
+        ).update({"cluster_id": target.id}, synchronize_session=False)
+        # A query rather than db.delete(), which also clears cluster_id on faces
+        # it believes are still in the cluster.
+        db.query(FaceCluster).filter(FaceCluster.id.in_(sources)).delete(
+            synchronize_session=False)
+        target.avg_confidence = confidence
+        target.last_seen_at = last_seen
+        target_id = target.id
+
+        # Faces can carry a placeholder's name without being in its cluster.
+        # They are the same unnamed person, unless another cluster uses the name
+        # or it is "Unknown", which every face nobody has recognised carries.
+        keep = name or next(iter(placeholders), None)
+        others = {label for (label,) in db.query(FaceCluster.label).filter(
+            FaceCluster.id != target_id, FaceCluster.label.in_(placeholders))}
+        strays = [p for p in placeholders if p not in others and p != "Unknown"]
+        if keep:
+            renamed = {"person_name": keep}
+            if name:
+                renamed["person_id"] = person_reassignment.confirm_person(db, name).id
+            db.query(FaceDetectionEvent).filter(or_(
+                FaceDetectionEvent.person_name.in_(strays),
+                and_(FaceDetectionEvent.cluster_id == target_id,
+                     or_(FaceDetectionEvent.person_name.is_(None),
+                         FaceDetectionEvent.person_name == "Unknown",
+                         FaceDetectionEvent.person_name.in_(placeholders))),
+            )).update(renamed, synchronize_session=False)
+
+        if name:
+            # Names every face, creates the person and moves the photos.
+            named = self.assign_name_to_cluster(db, target_id, name)
+            if not named["success"]:
+                return named
+        else:
+            target.label = keep
+        person_reassignment.settle_clusters(db, [target_id])
+
+        # The names the faces had before give up those photos.
+        affected = sorted({n for n in former | {keep} if n and n != "Unknown"})
+        for person in affected:
+            person_reassignment.rebuild_gallery(
+                person, db, dry_run=False, allow_empty=True)
+        person_reassignment.retrain_later(affected)
+
+        logger.info("Merged clusters %s into %s as '%s' (%s faces moved)",
+                    sources, target_id, keep, moved)
+
         return {
             "success": True,
-            "message": f"Merged {len(cluster_ids)} clusters into cluster {target_cluster.id}",
-            "target_cluster_id": target_cluster.id,
-            "faces_moved": total_moved
+            "message": f"Merged {len(cluster_ids)} clusters" + (f" into {keep}" if keep else ""),
+            "target_cluster_id": target_id,
+            "faces_moved": moved
         }
 
     def delete_cluster(self, db: Session, cluster_id: int, reassign_unknown: bool = True, delete_faces: bool = False) -> Dict:
@@ -1612,26 +1675,37 @@ class FaceClusteringService:
                 "message": f"Cluster {cluster_id} not found"
             }
 
-        face_count = cluster.face_count
+        from backend.core import person_reassignment
+        from backend.core.person_changes import delete_detections
+
+        in_cluster = FaceDetectionEvent.cluster_id == cluster_id
+        face_count = db.query(FaceDetectionEvent).filter(in_cluster).count()
 
         if delete_faces:
-            # Permanently delete face detection events
-            db.query(FaceDetectionEvent).filter(
-                FaceDetectionEvent.cluster_id == cluster_id
-            ).delete(synchronize_session=False)
+            delete_detections(db, in_cluster)
             logger.info(f"Permanently deleted {face_count} face detection events from cluster {cluster_id}")
-        elif reassign_unknown:
-            # Reset faces to unknown
-            db.query(FaceDetectionEvent).filter(
-                FaceDetectionEvent.cluster_id == cluster_id
-            ).update({
-                "cluster_id": None,
-                "person_name": "Unknown",
-                "person_id": None,
-            }, synchronize_session=False)
+        else:
+            placeholders = []
+            if reassign_unknown:
+                # Only the names nobody chose. Ungrouping Ana's faces does not
+                # make them somebody else's.
+                placeholders = [n for (n,) in db.query(FaceDetectionEvent.person_name).filter(
+                    in_cluster).distinct() if _is_unnamed(n)]
+                db.query(FaceDetectionEvent).filter(
+                    in_cluster, FaceDetectionEvent.person_name.in_(placeholders)
+                ).update({"person_name": "Unknown", "person_id": None},
+                         synchronize_session=False)
+            db.query(FaceDetectionEvent).filter(in_cluster).update(
+                {"cluster_id": None, "confirmed_at": None}, synchronize_session=False)
+            db.commit()
+            # A placeholder with no faces left goes; one with some keeps theirs.
+            for name in placeholders:
+                if name and name != "Unknown":
+                    person_reassignment.rebuild_gallery(name, db, dry_run=False)
 
-        # Delete cluster
-        db.delete(cluster)
+        # Often gone already: removing its last face or its placeholder takes it.
+        db.query(FaceCluster).filter(FaceCluster.id == cluster_id).delete(
+            synchronize_session=False)
         db.commit()
 
         logger.info(f"Deleted cluster {cluster_id} ({face_count} faces)")

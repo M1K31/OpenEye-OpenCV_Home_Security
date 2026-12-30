@@ -591,6 +591,17 @@ input[type="file"]::file-selector-button:hover {
 }
 
 /* Person Actions (updated v3.11.5) */
+.person-rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.person-rename input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
 .person-actions {
   display: flex;
   flex-wrap: wrap;

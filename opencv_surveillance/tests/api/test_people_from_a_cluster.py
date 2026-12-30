@@ -355,13 +355,13 @@ class TestTheRecordsAgree:
             return cluster.id, ids
         return make
 
-    def test_deleting_a_cluster_unlinks_its_faces(self, named, db_session):
+    def test_deleting_a_cluster_keeps_a_chosen_name_and_its_link(self, named, db_session):
         from backend.core.face_clustering import FaceClusteringService
 
         cluster_id, ids = named("Ana")
         FaceClusteringService().delete_cluster(db_session, cluster_id)
         db_session.expire_all()
-        assert self.identity(db_session, ids[0]) == ("Unknown", None)
+        assert self.identity(db_session, ids[0]) == ("Ana", person(db_session, "Ana").id)
 
     def test_rejecting_faces_to_a_new_group_unlinks_them(self, named, api, db_session):
         cluster_id, ids = named("Ana", 3)

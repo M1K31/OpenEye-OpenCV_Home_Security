@@ -111,11 +111,18 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
     }
   };
 
+  const markConfirmed = (faceIds) => {
+    const confirmedAt = new Date().toISOString();
+    setFaces(prev => prev.map(f => (
+      faceIds.includes(f.id) ? { ...f, confirmed_at: confirmedAt } : f)));
+  };
+
   // Confirm a single face
   const handleConfirmFace = async (faceId) => {
     try {
       setReviewLoading(true);
       const result = await clusteringService.reviewFace(clusterId, faceId, 'confirm');
+      markConfirmed([faceId]);
       setReviewMessage({ type: 'success', text: result.message });
       setTimeout(() => setReviewMessage(null), 3000);
     } catch (err) {
@@ -178,6 +185,7 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
         Array.from(selectedFaces),
         'confirm'
       );
+      markConfirmed(result.confirmed_face_ids);
 
       setReviewMessage({ type: 'success', text: `Confirmed ${result.faces_confirmed} faces` });
       setSelectedFaces(new Set());
@@ -504,6 +512,7 @@ const ClusterDetailModal = ({ clusterId, onClose, onAssignName, onClusterUpdated
                     <div className="face-meta">
                       <div className="face-camera">📷 {face.camera_id}</div>
                       <div className="face-time">{formatDate(face.detected_at)}</div>
+                      {face.confirmed_at && <div className="face-confirmed">✓ Confirmed</div>}
                     </div>
 
                     {/* Individual review buttons (shown on hover) */}

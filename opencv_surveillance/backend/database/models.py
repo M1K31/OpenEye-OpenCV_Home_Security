@@ -278,6 +278,10 @@ class FaceDetectionEvent(Base):
     # Cluster assignment
     cluster_id = Column(Integer, ForeignKey('face_clusters.id'), nullable=True, index=True)
 
+    # When somebody confirmed this face belongs where it is. Null means nobody
+    # has. Clustering keeps confirmed faces together when it starts over.
+    confirmed_at = Column(DateTime, nullable=True)
+
     # Relationships
     recording = relationship("RecordingEvent", back_populates="face_detections")
     cluster = relationship("FaceCluster", back_populates="face_detections")

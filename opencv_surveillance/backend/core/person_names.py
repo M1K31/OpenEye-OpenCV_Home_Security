@@ -38,7 +38,7 @@ def _is_one_folder(name: str) -> bool:
         return False
 
 
-def _known_names(db) -> List[str]:
+def known_names(db) -> List[str]:
     from backend.core.paths import paths
     from backend.database.models import Person
 
@@ -51,13 +51,14 @@ def _known_names(db) -> List[str]:
     return sorted(names)
 
 
-def resolve_person_name(db, name: Optional[str]) -> str:
+def resolve_person_name(db, name: Optional[str], known: Optional[List[str]] = None) -> str:
     """
     The name to store for what somebody typed: an existing person's, if it is one.
 
     Existing spellings win even when the rule above would not produce them, so a
     person saved before the rule does not gain a second identity. Case is ignored
     because macOS and Windows would put "ana" and "Ana" in the same folder.
+    Pass known_names(db) as known when resolving many.
     """
     typed = (name or "").strip()
     cleaned = clean_person_name(typed)
@@ -70,7 +71,8 @@ def resolve_person_name(db, name: Optional[str]) -> str:
     # already there as "OBrien".
     older = "".join(c for c in cleaned if c not in "'.").strip()
 
-    known = _known_names(db)
+    if known is None:
+        known = known_names(db)
     candidates = (typed, cleaned, older)
     for candidate in candidates:
         if candidate in known:
