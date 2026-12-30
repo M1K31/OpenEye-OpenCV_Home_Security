@@ -17,6 +17,11 @@ from backend.core.alert_manager import alert_from_camera
 
 logger = logging.getLogger(__name__)
 
+# What an alert may say about a face. Alerts are logged and sent to webhooks, so
+# biometric data such as the encoding must stay out: add a field here only if it
+# is safe to share.
+ALERT_FACE_FIELDS = ("name", "confidence", "location", "timestamp", "motion_detected", "event_type")
+
 
 class FaceDetector:
     """
@@ -211,10 +216,8 @@ class FaceDetector:
                             person_name=face["name"],
                             confidence=face["confidence"],
                             is_known=face["name"] != "Unknown",
-                            # The encoding is biometric data. Alerts are logged
-                            # and sent to webhooks, so it stays out of them.
-                            event_data={key: value for key, value in face.items()
-                                        if key != "encoding"},
+                            event_data={key: face[key] for key in ALERT_FACE_FIELDS
+                                        if key in face},
                         )
                     except Exception as e:
                         logger.error(f"Error triggering face alert: {e}")

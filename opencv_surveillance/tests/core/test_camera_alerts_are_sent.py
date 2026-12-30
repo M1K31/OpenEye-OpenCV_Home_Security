@@ -83,9 +83,10 @@ def test_a_face_alert_is_sent(sent, detector, name, event):
 
 
 def test_face_data_stays_out_of_alerts(sent, detector, db_session):
-    _run_on_a_camera_thread(lambda: detector(FACE))
+    _run_on_a_camera_thread(lambda: detector({**FACE, "landmarks": [1, 2]}))
     log = db_session.query(alert_models.NotificationLog).one()
-    assert "encoding" not in json.dumps(sent) + json.dumps(log.event_data)
+    shared = json.dumps(sent) + json.dumps(log.event_data)
+    assert "encoding" not in shared and "landmarks" not in shared
     assert log.event_data["location"] == FACE["location"]
 
 
