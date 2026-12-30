@@ -617,7 +617,7 @@ const FaceManagementPage = ({ embedded = false }) => {
                 value={settings.unknown_photos_per_day ?? ''}
                 onChange={(e) => setSettings({ ...settings, unknown_photos_per_day: e.target.value === '' ? null : Number(e.target.value) })}
               />
-              <small>More photos make people easier to identify, but use more storage and slow clustering down.</small>
+              <small>More photos make people easier to identify, but use more storage and slow clustering down. After this many, a face that has not been grouped yet still gets one photo per interval, so nobody new is missed.</small>
             </div>
             <button
               onClick={updateSettings}
