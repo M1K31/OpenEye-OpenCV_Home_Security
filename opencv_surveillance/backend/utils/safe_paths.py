@@ -22,6 +22,7 @@ resolving both sides and asking `is_relative_to` gets this right, and resolving
 is what catches a symlink pointing out of the tree.
 """
 
+import os
 from pathlib import Path
 from typing import Union
 
@@ -74,20 +75,20 @@ def is_contained(candidate: Union[str, Path], allowed_dir: Union[str, Path]) -> 
 
 def safe_child(base: Union[str, Path], name: str, *, what: str = "name") -> Path:
     """
-    Resolve `name` directly inside `base`, or refuse.
+    The absolute path of `name` directly inside `base`, or refuse.
 
-    Both checks are needed and neither implies the other: `safe_component`
-    rejects the obvious payloads before any filesystem call, and the
-    containment test below catches what survives — most importantly a symlink
-    inside `base` that points out of it, which no amount of string inspection
-    can see.
+    The checks are all needed. `safe_component` rejects the obvious payloads
+    before any filesystem call. The normalised comparison is the form CodeQL
+    recognises, and the trailing separator keeps `media-backup` out of `media`.
+    `is_contained` catches what survives: a symlink inside `base` that points
+    out of it, which no amount of string inspection can see.
     """
     safe_component(name, what=what)
 
-    base_path = Path(base)
-    candidate = base_path / name
+    root = os.path.join(os.path.abspath(base), "")
+    candidate = os.path.normpath(os.path.join(root, name))
 
-    if not is_contained(candidate, base_path):
+    if not candidate.startswith(root) or not is_contained(candidate, base):
         raise UnsafePathError(f"{what} resolves outside the permitted directory")
 
-    return candidate
+    return Path(candidate)

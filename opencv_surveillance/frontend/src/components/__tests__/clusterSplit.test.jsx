@@ -78,3 +78,15 @@ it('offers no more faces once the cluster is gone', async () => {
   expect(screen.queryByText('Load More Faces')).toBeNull();
   expect(screen.getByText('Every face in this cluster has been sorted.')).toBeInTheDocument();
 });
+
+it('marks only the faces the server confirmed', async () => {
+  clusteringService.bulkReviewFaces.mockResolvedValue({ faces_confirmed: 1, confirmed_face_ids: [1] });
+  render(<FaceClusteringPage />);
+  fireEvent.click(await screen.findByRole('button', { name: /View/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /Review Faces/ }));
+  fireEvent.click(screen.getByAltText('Face detection 1'));
+  fireEvent.click(screen.getByAltText('Face detection 2'));
+  fireEvent.click(screen.getByRole('button', { name: /Confirm Selected/ }));
+
+  expect(await screen.findAllByText('✓ Confirmed')).toHaveLength(1);
+});

@@ -30,6 +30,7 @@ const FaceManagementPage = ({ embedded = false }) => {
   const [activeTab, setActiveTab] = useState(
     TABS.find(tab => tab.id === searchParams.get('tab'))?.id ?? 'profiles');
   const [people, setPeople] = useState([]);
+  const [renaming, setRenaming] = useState(null); // { from, to } while a name is being edited
   const [statistics, setStatistics] = useState({});
   const [settings, setSettings] = useState(null); // Start with null to show loading state
   const [newPersonName, setNewPersonName] = useState('');
@@ -174,6 +175,22 @@ const FaceManagementPage = ({ embedded = false }) => {
     }
   };
 
+  const renamePerson = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const { data } = await apiClient.put(
+        `/faces/people/${encodeURIComponent(renaming.from)}`, { name: renaming.to });
+      showMessage(`Renamed ${renaming.from} to ${data.name}`, 'success');
+      setRenaming(null);
+      loadPeople();
+    } catch (error) {
+      showMessage('Error renaming person: ' + describeApiError(error), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const deletePerson = async (personName) => {
     if (!(await confirm({
       title: 'Delete person?',
@@ -186,7 +203,7 @@ const FaceManagementPage = ({ embedded = false }) => {
 
     setLoading(true);
     try {
-      await apiClient.delete(`/faces/people/${personName}`);
+      await apiClient.delete(`/faces/people/${encodeURIComponent(personName)}`);
       showMessage(`Deleted person: ${personName}`, 'success');
       loadPeople();
       loadStatistics();
@@ -656,7 +673,26 @@ const FaceManagementPage = ({ embedded = false }) => {
                 ) : (
                   <div className="person-photo-placeholder">👤</div>
                 )}
-                <h3>{person.name}</h3>
+                {renaming?.from === person.name ? (
+                  <form className="person-rename" onSubmit={renamePerson}>
+                    <input
+                      type="text"
+                      className="form-input"
+                      aria-label={`New name for ${person.name}`}
+                      value={renaming.to}
+                      onChange={(e) => setRenaming({ ...renaming, to: e.target.value })}
+                      autoFocus
+                    />
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={loading || !renaming.to.trim()}>
+                      Save
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRenaming(null)} disabled={loading}>
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <h3>{person.name}</h3>
+                )}
                 <p>Photos: {person.photo_count}</p>
                 <div className="person-actions">
                   <button
@@ -697,6 +733,13 @@ const FaceManagementPage = ({ embedded = false }) => {
                     title={person.photo_count === 0 ? 'Train first to enable search' : 'Search past events for this person'}
                   >
                     Search
+                  </button>
+                  <button
+                    onClick={() => setRenaming({ from: person.name, to: person.name })}
+                    className="btn btn-secondary btn-sm"
+                    disabled={loading}
+                  >
+                    Rename
                   </button>
                   <button
                     onClick={() => deletePerson(person.name)}

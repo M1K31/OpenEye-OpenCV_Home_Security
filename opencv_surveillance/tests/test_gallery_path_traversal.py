@@ -64,6 +64,13 @@ def test_ordinary_names_are_allowed(name, tmp_path):
     assert result.name == name
 
 
+def test_the_current_directory_can_be_the_base(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert safe_child(".", "Ana") == tmp_path / "Ana"
+    with pytest.raises(UnsafePathError):
+        safe_child(".", "..")
+
+
 def test_a_symlink_pointing_out_of_the_tree_is_refused(tmp_path):
     """
     The check that string inspection cannot make.

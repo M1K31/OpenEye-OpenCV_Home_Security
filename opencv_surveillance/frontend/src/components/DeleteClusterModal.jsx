@@ -67,14 +67,14 @@ const DeleteClusterModal = ({ cluster, onConfirm, onCancel }) => {
                 {deleteFaces ? (
                   <div className="deletion-explanation danger">
                     <p><strong>⚠️ PERMANENT DELETION</strong></p>
-                    <p>All {cluster.face_count} face detection events will be permanently removed from the database.</p>
+                    <p>All {cluster.face_count} face detection events and their pictures will be permanently removed.</p>
                     <p className="warning-text">This action cannot be undone!</p>
                   </div>
                 ) : (
                   <div className="deletion-explanation safe">
                     <p><strong>✓ Soft Delete</strong></p>
-                    <p>The cluster will be deleted, but the {cluster.face_count} face detection events will remain as "Unknown" faces.</p>
-                    <p>These faces can be re-clustered later.</p>
+                    <p>The cluster will be deleted, but its {cluster.face_count} face detection events will remain.</p>
+                    <p>Faces you named keep their names. The rest become "Unknown" and can be clustered again later.</p>
                   </div>
                 )}
               </div>
