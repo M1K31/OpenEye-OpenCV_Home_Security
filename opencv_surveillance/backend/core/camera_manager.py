@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from collections import deque
 from typing import Optional, Dict, Any, Tuple
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from backend.core.timeutil import utcnow
 from backend.core.capture_backend import open_local_device
 from .motion_detector import MotionDetector
@@ -62,13 +62,19 @@ from backend.database.models import (
 from backend.core.capture_policy import (
     CapturePolicy,
     CaptureSettings,
+    MAX_UNKNOWN_PHOTOS_PER_DAY,
     MODE_SYSTEM_DEFAULT,
+    UNKNOWN_PHOTO_LIMITS,
 )
 from backend.database.utils import get_db_context
 
 
 from backend.core.camera_security import decrypt_camera_source, redact_url_credentials
 from backend.core.stream_relay import stream_relay
+
+
+# How soon naming or confirming somebody changes how they are photographed.
+PERSON_CACHE_SECONDS = 60
 
 
 def _overlay_settings(db_camera) -> Dict[str, Any]:
@@ -131,16 +137,18 @@ class Camera(ABC):
         # Seeded lazily and once: the query is cheap but pointless to repeat,
         # and most cameras see a handful of people.
         self._seeded_capture_history = set()
-        # name -> whether a human has vouched for that identity. Cached because
-        # this is consulted for every recognised face on every frame, and the
-        # answer changes only when somebody names or confirms a person.
-        self._person_confirmed: Dict[str, Optional[bool]] = {}
+        # name -> (whether a human has vouched for that identity, when to ask
+        # again). Cached because this is consulted for every recognised face on
+        # every frame; it expires so naming somebody needs no restart.
+        self._person_confirmed: Dict[str, Tuple[Optional[bool], float]] = {}
         self._capture_policy = CapturePolicy(
             CaptureSettings(
                 required_consecutive_passes=int(
                     (db_settings or {}).get("capture_required_passes", 3)),
                 cluster_maturity=int(
                     (db_settings or {}).get("capture_cluster_maturity", 25)),
+                **{name: int((db_settings or {}).get(name, default))
+                   for name, default in UNKNOWN_PHOTO_LIMITS.items()},
             )
         )
         self.face_capture_mode = (db_settings or {}).get(
@@ -825,11 +833,12 @@ class Camera(ABC):
         if not faces:
             return
 
-        for face in faces:
+        now = time.time()
+        for face in self._capture_policy.familiar_first(faces, now):
             self._act_on_face(face)
 
-            self._seed_capture_history(
-                (face.get("name") or "Unknown").strip() or "Unknown")
+            name = (face.get("name") or "Unknown").strip() or "Unknown"
+            self._seed_capture_history(name)
             cluster_size, cluster_trained = self._cluster_state_for(face)
             decision = self._capture_policy.evaluate(
                 face,
@@ -840,6 +849,7 @@ class Camera(ABC):
                 cluster_id=face.get("cluster_id"),
                 person_confirmed=self._is_person_confirmed(
                     (face.get("name") or "").strip()),
+                now=now,
             )
 
             snapshot_path = None
@@ -847,6 +857,9 @@ class Camera(ABC):
                 snapshot_path = self._save_face_snapshot(
                     frame, face.get("location", {})
                 )
+                if snapshot_path is None and decision.uses_daily_limit:
+                    self._capture_policy.photo_not_saved(
+                        name, self.camera_id or "unknown")
             else:
                 # Periodically, at a level that is actually visible. This was
                 # debug-only, so an installation where every capture was being
@@ -894,28 +907,34 @@ class Camera(ABC):
 
         try:
             with get_db_context() as db:
-                row = (
+                rows = (
                     db.query(FaceDetectionEvent.detected_at)
                     .filter(
                         FaceDetectionEvent.person_name == name,
                         FaceDetectionEvent.camera_id == self.camera_id,
                         FaceDetectionEvent.snapshot_path.isnot(None),
+                        FaceDetectionEvent.detected_at > utcnow() - timedelta(days=1),
                     )
                     .order_by(FaceDetectionEvent.detected_at.desc())
-                    .first()
+                    # Not the current limit, which can be raised later today.
+                    .limit(MAX_UNKNOWN_PHOTOS_PER_DAY)
+                    .all()
                 )
         except Exception as e:
-            # Failing to seed only costs one extra capture, so this must never
+            # Failing to seed only costs a few extra photos, so this must never
             # take the camera down with it.
-            logger.debug("Could not seed capture history for %s: %s", name, e)
+            logger.warning("Could not seed capture history for %s: %s", name, e)
             return
 
-        if row and row[0]:
-            self._capture_policy.seed_last_capture(
-                name, self.camera_id, row[0].timestamp())
+        if rows:
+            # Stored as naive UTC. timestamp() alone would read it as local time
+            # and put the last photo hours out.
+            self._capture_policy.seed_photos(
+                name, self.camera_id,
+                [taken.replace(tzinfo=timezone.utc).timestamp() for (taken,) in rows])
             logger.info(
-                "Capture history for %s on %s resumed from %s",
-                name, self.camera_id, row[0],
+                "Capture history for %s on %s resumed: %s photo(s) in the last day",
+                name, self.camera_id, len(rows),
             )
 
     def _is_person_confirmed(self, name: str) -> Optional[bool]:
@@ -929,10 +948,11 @@ class Camera(ABC):
         """
         if not name or name == "Unknown":
             return None
-        if name in self._person_confirmed:
-            return self._person_confirmed[name]
+        answer, expires = self._person_confirmed.get(name, (None, 0.0))
+        if time.monotonic() < expires:
+            return answer
 
-        answer: Optional[bool] = None
+        answer = None
         try:
             with get_db_context() as db:
                 person = db.query(Person).filter(Person.name == name).first()
@@ -941,19 +961,8 @@ class Camera(ABC):
         except Exception as e:
             logger.debug("Could not read person '%s': %s", name, e)
 
-        self._person_confirmed[name] = answer
+        self._person_confirmed[name] = (answer, time.monotonic() + PERSON_CACHE_SECONDS)
         return answer
-
-    def forget_person_cache(self) -> None:
-        """
-        Drop the confirmation cache.
-
-        Called after a person is named or confirmed, so the change takes effect
-        on the next frame rather than the next restart — the difference between
-        naming somebody and watching capture behaviour change, and naming
-        somebody and wondering whether it worked.
-        """
-        self._person_confirmed.clear()
 
     def _cluster_state_for(self, face: dict) -> Tuple[Optional[int], Optional[bool]]:
         """
@@ -2275,6 +2284,8 @@ class CameraManager:
                         "cycle_interval": int(system_settings.get("cycle_interval", 10)),
                         # Hardware encoding (v3.7.1+)
                         "hardware_video_encoding": system_settings.get("hardware_video_encoding", False),
+                        **{name: system_settings.get(name, default)
+                           for name, default in UNKNOWN_PHOTO_LIMITS.items()},
                     }
 
                     return settings
@@ -2546,6 +2557,13 @@ class CameraManager:
             if camera:
                 return camera.get_all_settings()
             return None
+
+    def set_unknown_photo_limits(self, limits: Dict[str, int]) -> None:
+        """Apply changed photo limits to the cameras already running."""
+        with self._lock:
+            for camera in self.cameras.values():
+                for name, value in limits.items():
+                    setattr(camera._capture_policy.settings, name, value)
 
     def get_all_face_detections(self):
         """Get face detections from all cameras"""

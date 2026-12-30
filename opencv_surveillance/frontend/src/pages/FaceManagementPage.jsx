@@ -493,12 +493,22 @@ const FaceManagementPage = ({ embedded = false }) => {
   };
 
   const updateSettings = async () => {
+    // The server keeps the old limit when it is sent an empty one.
+    if (settings.unknown_photo_interval_seconds === null || settings.unknown_photos_per_day === null) {
+      showMessage('Enter a number for both photo limits', 'error');
+      return;
+    }
     setLoading(true);
     try {
-      await apiClient.put('/faces/settings', settings);
+      const response = await apiClient.put('/faces/settings', settings);
+      // Show what was stored, but keep anything typed since.
+      setSettings(current => ({
+        ...response.data,
+        ...Object.fromEntries(Object.entries(current).filter(([name, value]) => value !== settings[name])),
+      }));
       showMessage('Settings updated successfully', 'success');
     } catch (error) {
-      showMessage('Error updating settings: ' + error.message, 'error');
+      showMessage('Error updating settings: ' + describeApiError(error), 'error');
     } finally {
       setLoading(false);
     }
@@ -593,6 +603,31 @@ const FaceManagementPage = ({ embedded = false }) => {
                 onChange={(e) => setSettings({ ...settings, recognition_threshold: parseFloat(e.target.value) })}
               />
               <small>Lower = stricter (fewer false positives)</small>
+            </div>
+            <div className="form-group">
+              <label htmlFor="unknown-photo-interval">Seconds between photos of an unknown person</label>
+              <input
+                id="unknown-photo-interval"
+                type="number"
+                min="5"
+                max="3600"
+                className="form-input"
+                value={settings.unknown_photo_interval_seconds ?? ''}
+                onChange={(e) => setSettings({ ...settings, unknown_photo_interval_seconds: e.target.value === '' ? null : Number(e.target.value) })}
+              />
+            </div>
+            <div className="form-group">
+              <label htmlFor="unknown-photos-per-day">Most photos of an unknown person a day, per camera</label>
+              <input
+                id="unknown-photos-per-day"
+                type="number"
+                min="1"
+                max="5000"
+                className="form-input"
+                value={settings.unknown_photos_per_day ?? ''}
+                onChange={(e) => setSettings({ ...settings, unknown_photos_per_day: e.target.value === '' ? null : Number(e.target.value) })}
+              />
+              <small>More photos make people easier to identify, but use more storage and slow clustering down. After this many, faces that have not been grouped yet share one photo per interval.</small>
             </div>
             <button
               onClick={updateSettings}

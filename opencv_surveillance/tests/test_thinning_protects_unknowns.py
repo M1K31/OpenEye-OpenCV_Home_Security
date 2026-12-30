@@ -45,12 +45,12 @@ class _FakeDB:
     def __init__(self, cluster_reps=(), unknown_snapshots=()):
         self.cluster_reps = list(cluster_reps)
         self.unknown_snapshots = list(unknown_snapshots)
-    def query(self, column):
+    def query(self, column, *_):
         owner = getattr(column, "class_", None)
         name = getattr(owner, "__name__", "")
         if name == "FaceCluster":
             return _FakeQuery([_Row(p) for p in self.cluster_reps])
-        return _FakeQuery([_Row(p) for p in self.unknown_snapshots])
+        return _FakeQuery([(p, "Unknown") for p in self.unknown_snapshots])
 
 
 def test_an_unknown_persons_snapshot_is_protected(tmp_path, monkeypatch):
@@ -82,3 +82,18 @@ def test_protection_survives_a_missing_database(tmp_path, monkeypatch):
     monkeypatch.setattr(paths_module.paths, "snapshots_dir", tmp_path / "s", raising=False)
     monkeypatch.setattr(paths_module.paths, "faces_dir", tmp_path / "f", raising=False)
     assert isinstance(protected_paths(db=None), set)
+
+
+def test_a_placeholders_snapshots_are_protected_and_a_named_persons_are_not(db_session):
+    """Clustering renames Unknown to unknownN, which is still nobody."""
+    from backend.core.paths import paths
+    from backend.database.models import FaceDetectionEvent
+
+    for name in ("unknown1", "Unknown Neighbour", "Ana"):
+        db_session.add(FaceDetectionEvent(
+            person_name=name, snapshot_path=f"/data/snapshots/{name}.jpg"))
+    db_session.commit()
+
+    kept = {p.name for p in protected_paths(db=db_session)}
+    assert "unknown1.jpg" in kept
+    assert "Ana.jpg" not in kept and "Unknown Neighbour.jpg" not in kept
