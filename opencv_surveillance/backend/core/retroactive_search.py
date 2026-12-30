@@ -21,12 +21,24 @@ logger = logging.getLogger(__name__)
 
 
 def name_past_faces(db, face_manager, *, hours_back: int, max_events: int,
-                    tolerance: float, person_name: Optional[str] = None) -> Dict:
+                    tolerance: float, person_name: Optional[str] = None,
+                    wait: bool = False) -> Dict:
     """
     Name past unknown faces after the nearest trained person within tolerance.
 
     With person_name, only faces nearest that person are named.
+
+    A clustering run gives names to the same faces, so the two never overlap. If
+    one is going, wait for it or raise ClusteringBusy.
     """
+    from backend.core.face_clustering import clustering_run
+
+    with clustering_run(wait):
+        return _name_past_faces(db, face_manager, hours_back, max_events,
+                                tolerance, person_name)
+
+
+def _name_past_faces(db, face_manager, hours_back, max_events, tolerance, person_name) -> Dict:
     from backend.core.face_clustering import FaceClusteringService
 
     decode = FaceClusteringService().decode_face_encoding

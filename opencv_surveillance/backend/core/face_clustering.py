@@ -31,9 +31,13 @@ class ClusteringBusy(RuntimeError):
 
 
 @contextmanager
-def clustering_run():
-    """Hold the one clustering run allowed at a time, or raise ClusteringBusy."""
-    if not _run_lock.acquire(blocking=False):
+def clustering_run(wait: bool = False):
+    """
+    Hold the one clustering run allowed at a time.
+
+    If another has not finished, wait for it or raise ClusteringBusy.
+    """
+    if not _run_lock.acquire(blocking=wait):
         raise ClusteringBusy("Faces are already being grouped. Try again in a moment.")
     try:
         yield
@@ -818,17 +822,19 @@ class FaceClusteringService:
         """
         with clustering_run():
             result = self._cluster_faces(db, recalculate)
-            self.refresh_people(db)
+            result["people_refreshed"] = self.refresh_people(db)
             return result
 
     @staticmethod
-    def refresh_people(db: Session) -> None:
+    def refresh_people(db: Session) -> bool:
         """
         Bring confirmed people's profiles up to date.
 
         They are excluded from clustering, so this is done from their own
         detections, never from resemblance to anyone else. Without it the daily
         refresh capture would never reach the recogniser.
+
+        Returns False if that failed.
         """
         from backend.core.person_reassignment import refresh_confirmed_people
 
@@ -838,6 +844,8 @@ class FaceClusteringService:
                 logger.info("Refreshed %s confirmed profile(s)", len(refreshed))
         except Exception:
             logger.exception("Could not refresh confirmed people")
+            return False
+        return True
 
     def _cluster_faces(self, db: Session, recalculate: bool) -> Dict:
         logger.info("Starting face clustering process...")

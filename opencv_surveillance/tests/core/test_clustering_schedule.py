@@ -195,3 +195,23 @@ def test_a_failed_run_is_counted_and_tried_again(scheduler, db_session, monkeypa
     assert scheduler.get_statistics()["failed_runs"] == 1
     check(scheduler, minutes=61)
     assert db_session.query(models.FaceCluster).count() == 1
+
+
+@pytest.mark.parametrize("new_faces", [0, 10])
+def test_a_profile_that_could_not_be_refreshed_is_tried_again(
+        scheduler, db_session, monkeypatch, new_faces):
+    db_session.add(models.Person(name="Ana", origin="user"))
+    add(db_session, 1, name="Ana")
+    add(db_session, new_faces)
+    tries = []
+
+    def refresh(db, retrain=True):
+        tries.append(1)
+        if len(tries) == 1:
+            raise OSError("disk full")
+        return {}
+
+    monkeypatch.setattr(person_reassignment, "refresh_confirmed_people", refresh)
+    for hour in range(3):
+        check(scheduler, minutes=61 * hour)
+    assert len(tries) == 2

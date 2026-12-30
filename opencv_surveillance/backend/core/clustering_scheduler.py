@@ -192,8 +192,9 @@ class ClusteringScheduler:
                     self._cluster(db, service, now)
                 elif self._newest_known_photo(db) != self._refreshed_to:
                     with clustering_run():
-                        self._refreshed_to = self._newest_known_photo(db)
-                        service.refresh_people(db)
+                        newest = self._newest_known_photo(db)
+                        if service.refresh_people(db):
+                            self._refreshed_to = newest
             except ClusteringBusy:
                 logger.info("Skipped a scheduled check: faces are already being grouped")
             except Exception:
@@ -243,7 +244,8 @@ class ClusteringScheduler:
 
         self.last_run_time = self._last_check = now
         self._left_over = set(service.faces_waiting(db))
-        self._refreshed_to = newest
+        if result.get("people_refreshed"):
+            self._refreshed_to = newest
         self.statistics["total_runs"] += 1
         self.statistics["successful_runs"] += 1
         self.statistics["total_clusters_created"] += result.get("clusters_created", 0)

@@ -381,6 +381,7 @@ class ScheduledTasksManager:
                 max_events=config.get("max_events", 1000),
                 tolerance=config.get("tolerance", face_manager.recognition_threshold),
                 person_name=config.get("person_name"),
+                wait=True,
             )
 
     async def _run_database_backup(self, config: Dict[str, Any]) -> Dict[str, Any]:

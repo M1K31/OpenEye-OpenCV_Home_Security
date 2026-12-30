@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from backend.core import scheduled_tasks
-from backend.core.face_clustering import FaceClusteringService
+from backend.core.face_clustering import FaceClusteringService, clustering_run
 from backend.core.timeutil import utcnow
 from backend.database import models
 from tests.api.test_people_from_a_cluster import recogniser  # noqa: F401 (fixture)
@@ -126,3 +126,29 @@ def test_the_scheduled_search_does_not_hold_up_the_app(known, db_session, monkey
                         lambda: threads.append(threading.current_thread()), raising=False)
     run_task(db_session, monkeypatch)
     assert threads and threads[0] is not threading.main_thread()
+
+
+def test_a_search_does_not_rename_faces_while_they_are_grouped(known, search, db_session):
+    face = add(db_session, 0.0)
+    with clustering_run():
+        search("Ana", expect=409)
+    assert name_of(db_session, face) == "Unknown"
+    assert search("Ana")["matches_found"] == 1
+
+
+def test_the_scheduled_search_waits_for_faces_to_be_grouped(known, db_session, monkeypatch):
+    add(db_session, 0.0)
+    grouping, searched, overlapped = threading.Event(), threading.Event(), []
+
+    def group_faces():
+        with clustering_run():
+            grouping.set()
+            overlapped.append(searched.wait(0.5))
+
+    thread = threading.Thread(target=group_faces)
+    thread.start()
+    assert grouping.wait(5)
+    result = run_task(db_session, monkeypatch)
+    searched.set()
+    thread.join()
+    assert (overlapped, result["events_updated"]) == ([False], 1)

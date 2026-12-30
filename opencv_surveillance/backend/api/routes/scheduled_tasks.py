@@ -200,6 +200,7 @@ def search_for_person(
     - hours_back: How many hours back to search
     - max_events: Maximum events to process
     """
+    from backend.core.face_clustering import ClusteringBusy
     from backend.core.face_recognition import get_face_manager
     from backend.core.retroactive_search import name_past_faces
 
@@ -219,9 +220,12 @@ def search_for_person(
             detail=f"Person '{person_name}' not found or has no trained face encodings. Please add photos and train first."
         )
 
-    found = name_past_faces(
-        db, face_manager, person_name=person_name, tolerance=request.tolerance,
-        hours_back=request.hours_back, max_events=request.max_events)
+    try:
+        found = name_past_faces(
+            db, face_manager, person_name=person_name, tolerance=request.tolerance,
+            hours_back=request.hours_back, max_events=request.max_events)
+    except ClusteringBusy as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
     return {
         "success": True,
