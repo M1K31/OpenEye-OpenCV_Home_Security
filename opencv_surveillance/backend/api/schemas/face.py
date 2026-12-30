@@ -4,7 +4,7 @@
 Pydantic schemas for face recognition API
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
@@ -152,6 +152,15 @@ class FaceSettings(BaseModel):
     unknown_photos_per_day: Optional[int] = Field(
         None, ge=1, le=MAX_UNKNOWN_PHOTOS_PER_DAY,
         description="Photos a day of each unidentified person, on each camera")
+
+    @field_validator("unknown_photo_interval_seconds", "unknown_photos_per_day",
+                     mode="before")
+    @classmethod
+    def not_empty(cls, value):
+        """Leaving a limit out keeps it. Sending it empty is a mistake."""
+        if value is None:
+            raise ValueError("enter a number")
+        return value
 
 
 class UploadResponse(BaseModel):

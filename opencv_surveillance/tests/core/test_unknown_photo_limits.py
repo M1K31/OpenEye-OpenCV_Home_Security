@@ -113,6 +113,7 @@ def test_the_limits_can_be_changed_and_reach_running_cameras(
     assert client.put("/api/faces/settings", headers=admin_auth_headers,
                       json={"detection_method": "hog"}).json()["unknown_photos_per_day"] == 50
     assert save(unknown_photos_per_day=0).status_code == 422
+    assert save(unknown_photos_per_day=None).status_code == 422
 
 
 @pytest.mark.parametrize("name,photos", [("unknown1", 1), ("Unknown", 2)])
