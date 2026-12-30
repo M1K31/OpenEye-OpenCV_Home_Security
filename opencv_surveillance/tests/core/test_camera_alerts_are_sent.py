@@ -111,6 +111,17 @@ def test_motion_is_sent_once_with_its_zones(sent, detector, camera_class):
     assert sent[0]["data"]["snapshot_path"] == "snap.jpg"
 
 
+def test_face_alerts_name_the_camera_that_saw_the_face():
+    camera = camera_manager.MockCamera("0", camera_id="garage")
+    assert camera.face_detector.camera_id == "garage"
+
+
+def test_an_alert_the_app_could_not_take_is_tried_again(sent, detector):
+    detector(FACE)  # the app is not running yet
+    _run_on_a_camera_thread(lambda: detector(FACE))
+    assert [p["event_type"] for p in sent] == ["face_known"]
+
+
 def test_every_frame_does_not_reach_the_app_loop(sent, detector, monkeypatch):
     handed_over = MagicMock(side_effect=lambda coro: coro.close() or True)
     monkeypatch.setattr(alert_manager, "run_from_thread", handed_over)

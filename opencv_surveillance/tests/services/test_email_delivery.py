@@ -85,6 +85,8 @@ class MailServer(threading.Thread):
             elif verb == "DATA":
                 connection.sendall(b"354 go\r\n")
                 while (part := lines.readline()) != b".\r\n":
+                    if not part:
+                        raise ConnectionError("the client left before the message ended")
                     self.message += part.decode()
                 connection.sendall(b"250 ok\r\n")
             elif verb == "QUIT":

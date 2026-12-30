@@ -43,7 +43,8 @@ class FaceDetector:
         min_face_size: int = 20,
         detection_cooldown: float = 2.0,
         requires_motion: bool = True,
-        motion_sticky_seconds: float = 30.0
+        motion_sticky_seconds: float = 30.0,
+        camera_id: str = "unknown",
     ):
         """
         Initialize face detector
@@ -61,7 +62,9 @@ class FaceDetector:
                 - 2: Slowest, finds smaller faces
             min_face_size: Minimum face size in pixels to detect (default: 20)
             detection_cooldown: Seconds between detections (default: 2.0)
+            camera_id: The camera whose frames these are, named in its alerts
         """
+        self.camera_id = camera_id
         self.enabled = enabled
         self.faces_dir = faces_dir or paths.faces_dir
 
@@ -211,7 +214,7 @@ class FaceDetector:
                     try:
                         alert_from_camera(
                             "trigger_face_recognition_alert",
-                            camera_id=getattr(self, "camera_id", "unknown"),
+                            camera_id=self.camera_id,
                             about=face["name"],
                             person_name=face["name"],
                             confidence=face["confidence"],
@@ -243,7 +246,7 @@ class FaceDetector:
                 try:
                     alert_from_camera(
                         "trigger_motion_without_face_alert",
-                        camera_id=getattr(self, "camera_id", "unknown"),
+                        camera_id=self.camera_id,
                         event_data=motion_event,
                     )
                 except Exception as e:

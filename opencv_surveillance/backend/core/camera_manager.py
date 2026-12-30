@@ -274,6 +274,7 @@ class Camera(ABC):
             requires_motion=settings.get("recognition_requires_motion", True),
             motion_sticky_seconds=float(
                 settings.get("recognition_motion_window_seconds", 30)),
+            camera_id=camera_id or "unknown",
         )
 
         # Store snapshots path for motion detection

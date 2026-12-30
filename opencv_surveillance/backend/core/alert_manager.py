@@ -685,5 +685,5 @@ def alert_from_camera(trigger: str, camera_id: str, about: str = "", **details) 
     last = _last_handed_over.get(key)
     if last is not None and now - last < HANDOVER_SECONDS:
         return
-    _last_handed_over[key] = now
-    run_from_thread(getattr(get_alert_manager(), trigger)(camera_id=camera_id, **details))
+    if run_from_thread(getattr(get_alert_manager(), trigger)(camera_id=camera_id, **details)):
+        _last_handed_over[key] = now
