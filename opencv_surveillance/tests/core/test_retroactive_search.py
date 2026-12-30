@@ -15,7 +15,7 @@ from datetime import timedelta
 import numpy as np
 import pytest
 
-from backend.core import retroactive_search, scheduled_tasks
+from backend.core import face_recognition, retroactive_search, scheduled_tasks
 from backend.core.face_clustering import FaceClusteringService, clustering_run
 from backend.core.timeutil import utcnow
 from backend.database import models
@@ -32,7 +32,9 @@ def face_like(value):
 
 
 @pytest.fixture
-def known(recogniser):  # noqa: F811
+def known(recogniser, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(recogniser, "recognition_threshold", 0.6)
+    monkeypatch.setattr(recogniser, "detection_method", "hog")
     train(recogniser, Ana=0.0, Ben=5.0)
     return recogniser
 
@@ -168,3 +170,33 @@ def test_a_search_during_training_uses_the_last_finished_training(known, search,
     assert search("Ben")["matches_found"] == 1
     assert name_of(db_session, face) == "Ben"
     assert known.known_face_names == ["Ana"], "the training under way is left alone"
+
+
+def test_saving_a_setting_during_training_does_not_save_the_training(known):
+    known.known_face_names = ["Ana"]
+    known.known_face_encodings = []
+    known.set_recognition_threshold(0.45)
+    known.set_detection_method("cnn")
+    assert known.saved_faces()[1] == ["Ana", "Ben"]
+    known.load_encodings()
+    assert (known.recognition_threshold, known.detection_method) == (0.45, "cnn")
+    assert known.known_face_names == ["Ana", "Ben"]
+
+
+def test_a_setting_can_be_saved_before_anybody_is_trained(recogniser, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(recogniser, "recognition_threshold", 0.6)
+    recogniser.set_recognition_threshold(0.45)
+    assert recogniser._read_encodings()["threshold"] == 0.45
+    assert recogniser.saved_faces() == ([], [])
+
+
+def test_deleting_somebody_waits_for_training_to_finish(known):
+    folder = known.faces_folder / "Ben"
+    folder.mkdir(parents=True)
+    with face_recognition._face_recognition_lock:
+        deleting = threading.Thread(target=known.delete_person, args=("Ben",))
+        deleting.start()
+        deleting.join(0.5)
+        assert known.known_face_names == ["Ana", "Ben"]
+    deleting.join(5)
+    assert known.saved_faces()[1] == known.known_face_names == ["Ana"]
