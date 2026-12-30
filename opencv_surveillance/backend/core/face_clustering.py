@@ -6,7 +6,6 @@ Implements AI-powered clustering to group similar unknown faces
 """
 
 import logging
-import re
 import base64
 import json
 import numpy as np
@@ -16,31 +15,10 @@ from sklearn.cluster import DBSCAN
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func, or_
 
+from backend.core.person_names import AUTO_UNKNOWN_NAME, is_unnamed as _is_unnamed
 from backend.database.models import FaceDetectionEvent, FaceCluster
 
 logger = logging.getLogger(__name__)
-
-# An auto-generated placeholder name. Only these may be overwritten by
-# clustering, and only these may overwrite another placeholder — a name a person
-# typed is never replaced by a guess.
-AUTO_UNKNOWN_NAME = re.compile(r"^unknown\d+$", re.IGNORECASE)
-
-
-def _is_unnamed(person_name: Optional[str]) -> bool:
-    """
-    True when a name is a placeholder rather than a person somebody chose.
-
-    "Unknown" and the auto-generated unknown1/unknown2 names are both
-    placeholders. Treating only the literal "Unknown" as unnamed made a cluster
-    look identified the moment auto-naming stamped unknown1 on its faces, which
-    is how a cluster nobody has named disappears from the list of clusters
-    needing a name.
-    """
-    if not person_name:
-        return True
-    cleaned = person_name.strip()
-    return cleaned == "" or cleaned.lower() == "unknown" or bool(AUTO_UNKNOWN_NAME.match(cleaned))
-
 
 def _resolve_snapshot_path(stored: Optional[str]) -> Optional[str]:
     """

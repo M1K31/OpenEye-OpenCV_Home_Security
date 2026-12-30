@@ -131,7 +131,8 @@ class TestPersistence:
         policy.evaluate(face("Unknown", top=110, left=115), CAMERA, now=2)
         decision = policy.evaluate(face("Unknown", top=125, left=130), CAMERA, now=4)
 
-        assert decision.capture is True
+        # Known to be the person just photographed, so not photographed again.
+        assert decision.capture is False
 
 
 # ------------------------------------------------------------ known people
@@ -382,7 +383,7 @@ class TestUnrecognisedFacesInTrainedClusters:
 
         _arrive(policy, face("Unknown"), now=0, cluster_face_count=701,
                 cluster_is_trained=True, cluster_id=1)
-        named = _confirm(policy, face("unknown1", top=300), now=10)
+        named = _confirm(policy, face("Mikel", top=300), now=10)
 
         assert named.capture is True
         assert "refreshing an enrolled likeness" in named.reason
@@ -576,6 +577,44 @@ class TestBorderlineMatchesAreKeptForReview:
 
 
 
+def _visit(policy, name, minutes, start=0, camera=CAMERA, **kwargs):
+    """How many photos somebody leaves by standing there, seen every two seconds."""
+    return sum(
+        policy.evaluate(face(name), camera, now=start + t, **kwargs).capture
+        for t in range(0, minutes * 60, 2))
+
+
+class TestFacesNobodyHasNamed:
+    """Every one of them arrives called Unknown, so the name cannot tell them apart."""
+
+    def test_one_who_stays_is_photographed_every_minute(self):
+        assert _visit(CapturePolicy(), "Unknown", minutes=10) == 10
+
+    def test_somebody_new_does_not_wait_for_the_last_one(self):
+        policy = CapturePolicy()
+        assert policy.evaluate(face(top=0), CAMERA, now=0).capture is True
+        assert policy.evaluate(face(top=400), CAMERA, now=2).capture is True
+
+    def test_two_strangers_seen_at_the_same_moment_are_both_photographed(self):
+        policy = CapturePolicy()
+        assert policy.evaluate(face(top=0), CAMERA, now=1.0).capture is True
+        assert policy.evaluate(face(top=400), CAMERA, now=1.0).capture is True
+
+    def test_past_the_daily_limit_somebody_new_is_still_photographed(self):
+        """A stranger with no picture can never be identified."""
+        policy = CapturePolicy(CaptureSettings(unknown_photos_per_day=5))
+        kept = sum(policy.evaluate(face(top=t * 200), CAMERA, now=t * 2).capture
+                   for t in range(300))
+        assert kept == 5 + 9  # the limit, then one a minute for the rest
+
+    def test_none_is_recorded_without_a_picture(self):
+        policy = CapturePolicy()
+        for t in range(0, 600, 2):
+            for top in (0, 400):
+                decision = policy.evaluate(face(top=top), CAMERA, now=t + top / 400)
+                assert decision.capture or not decision.record_sighting
+
+
 class TestUnconfirmedIdentitiesKeepEverything:
     """
     A face nobody has vouched for is the work still outstanding, and it cannot be
@@ -587,28 +626,25 @@ class TestUnconfirmedIdentitiesKeepEverything:
     moment the identification work began.
     """
 
-    def test_an_unconfirmed_identity_is_always_captured(self):
-        policy = CapturePolicy()
+    def test_it_is_photographed_every_minute_and_not_every_pass(self):
+        assert _visit(CapturePolicy(), "unknown1", minutes=10, person_confirmed=False) == 10
 
-        f = face("unknown1")
-        first = _arrive(policy, f, now=0, person_confirmed=False)
-        immediately_after = policy.evaluate(f, CAMERA, now=5, person_confirmed=False)
+    @pytest.mark.parametrize("confirmed", [None, False])
+    def test_a_placeholder_nobody_registered_is_treated_the_same(self, confirmed):
+        """Clustering names people unknownN without recording a person."""
+        assert _visit(CapturePolicy(), "unknown1", minutes=5, person_confirmed=confirmed) == 5
 
-        assert first.capture is True
-        assert immediately_after.capture is True
-        assert "unconfirmed identity" in immediately_after.reason
+    def test_a_day_stops_at_the_daily_limit(self):
+        policy = CapturePolicy(CaptureSettings(unknown_photos_per_day=20))
+        assert _visit(policy, "unknown1", minutes=60) == 20
+        # Another camera, another person and the next day each have their own.
+        assert _visit(policy, "unknown1", minutes=5, start=3600, camera="back") == 5
+        assert _visit(policy, "unknown2", minutes=5, start=3600) == 5
+        assert _visit(policy, "unknown1", minutes=5, start=86400 + 3600) == 5
 
-    def test_the_daily_throttle_does_not_apply_to_it(self):
-        policy = CapturePolicy()
-
-        f = face("unknown1")
-        _arrive(policy, f, now=0, person_confirmed=False)
-        # Within the motion-sticky window, so the track survives and the
-        # throttle — not the persistence gate — is what answers.
-        later = policy.evaluate(f, CAMERA, now=10, person_confirmed=False)
-
-        assert later.capture is True
-        assert "already captured" not in later.reason
+    def test_the_interval_is_adjustable(self):
+        policy = CapturePolicy(CaptureSettings(unknown_photo_interval_seconds=300))
+        assert _visit(policy, "unknown1", minutes=10) == 2
 
     def test_a_mature_cluster_does_not_silence_it(self):
         """The maturity stop assumes the person is settled. Nobody has said so."""

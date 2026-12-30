@@ -10,12 +10,34 @@ O'Brien made "O'Brien", and one person became two. Every route that takes a name
 from a user goes through resolve_person_name.
 """
 
+import re
 import unicodedata
 from typing import List, Optional
 
 from backend.utils.safe_paths import UnsafePathError, safe_component
 
 _KEPT_PUNCTUATION = " _-'."
+
+# An auto-generated placeholder name. Only these may be overwritten by
+# clustering, and only these may overwrite another placeholder — a name a person
+# typed is never replaced by a guess.
+AUTO_UNKNOWN_NAME = re.compile(r"^unknown\d+$", re.IGNORECASE)
+
+
+def is_unnamed(person_name: Optional[str]) -> bool:
+    """
+    True when a name is a placeholder rather than a person somebody chose.
+
+    "Unknown" and the auto-generated unknown1/unknown2 names are both
+    placeholders. Treating only the literal "Unknown" as unnamed made a cluster
+    look identified the moment auto-naming stamped unknown1 on its faces, which
+    is how a cluster nobody has named disappears from the list of clusters
+    needing a name.
+    """
+    if not person_name:
+        return True
+    cleaned = person_name.strip()
+    return cleaned == "" or cleaned.lower() == "unknown" or bool(AUTO_UNKNOWN_NAME.match(cleaned))
 
 
 def clean_person_name(name: Optional[str]) -> str:

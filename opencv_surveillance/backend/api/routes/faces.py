@@ -19,6 +19,7 @@ from backend.core.face_recognition import get_face_manager, is_training_in_progr
 from backend.core.gallery import count_images, iter_images, person_dir, uploaded_dir
 from backend.core.paths import paths
 from backend.core.camera_manager import manager as camera_manager
+from backend.core.capture_policy import UNKNOWN_PHOTO_LIMITS
 from backend.core.live_frame import get_live_frame
 from backend.core.auth import get_current_active_user, require_user, require_admin
 from backend.api.schemas import user as user_schema
@@ -33,6 +34,7 @@ from backend.core.person_reassignment import (
     find_lost_people,
     restore_people,
 )
+from backend.database import crud
 from backend.database.session import get_db
 from backend.utils.safe_paths import UnsafePathError
 
@@ -1024,8 +1026,15 @@ def get_gallery_summary(
         raise HTTPException(status_code=500, detail="Could not read the gallery")
 
 
+def _unknown_photo_limits(db: Session) -> dict:
+    stored = crud.get_typed_system_settings(db)
+    return {name: stored.get(name, default)
+            for name, default in UNKNOWN_PHOTO_LIMITS.items()}
+
+
 @router.get("/faces/settings", response_model=face_schema.FaceSettings)
 def get_face_settings(
+    db: Session = Depends(get_db),
     current_user: user_schema.User = Depends(get_current_active_user),
 ):
     """
@@ -1041,6 +1050,7 @@ def get_face_settings(
             detection_method=face_manager.detection_method,
             recognition_threshold=face_manager.recognition_threshold,
             faces_folder=str(paths.faces_dir),
+            **_unknown_photo_limits(db),
         )
 
     except Exception as e:
@@ -1051,6 +1061,7 @@ def get_face_settings(
 @router.put("/faces/settings", response_model=face_schema.FaceSettings)
 def update_face_settings(
     settings: face_schema.FaceSettings,
+    db: Session = Depends(get_db),
     current_user: user_schema.User = Depends(require_admin),
 ):
     """
@@ -1065,12 +1076,19 @@ def update_face_settings(
         face_manager.set_detection_method(settings.detection_method)
         face_manager.set_recognition_threshold(settings.recognition_threshold)
 
+        for name in UNKNOWN_PHOTO_LIMITS:
+            value = getattr(settings, name)
+            if value is not None:
+                crud.set_system_setting(db, name, str(value), "int")
+        camera_manager.set_unknown_photo_limits(_unknown_photo_limits(db))
+
         # Return updated settings
         return face_schema.FaceSettings(
             enabled=settings.enabled,
             detection_method=face_manager.detection_method,
             recognition_threshold=face_manager.recognition_threshold,
             faces_folder=str(paths.faces_dir),
+            **_unknown_photo_limits(db),
         )
 
     except Exception as e:

@@ -21,10 +21,14 @@ produces: the automation, the notification, and a lightweight sighting row
 recording who was seen, where, and when.
 """
 
+import itertools
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Tuple
+from typing import Deque, Dict, Iterable, List, Optional, Tuple
+
+from backend.core.person_names import AUTO_UNKNOWN_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +37,9 @@ MODE_SYSTEM_DEFAULT = "system_default"
 MODE_ALL_FACES = "all_faces"
 
 UNKNOWN_NAME = "Unknown"
+DAY_SECONDS = 24 * 60 * 60
+# The highest daily limit somebody can choose.
+MAX_UNKNOWN_PHOTOS_PER_DAY = 5000
 
 
 @dataclass
@@ -65,6 +72,15 @@ class CaptureSettings:
     # the cost of the default is one image per unknown sighting, bounded by the
     # sighting throttle below.
     unknown_required_passes: int = 1
+
+    # How many photos to keep of somebody nobody has identified, per camera.
+    #
+    # Reviewing a cluster means looking at it, so one a day is not enough. Every
+    # recognition pass is far too many: somebody on camera for eight hours would
+    # leave thousands, and clustering slows down with each. The day is the last
+    # 24 hours.
+    unknown_photo_interval_seconds: int = 60
+    unknown_photos_per_day: int = 200
 
     # Once a cluster holds this many faces it has a usable profile, and further
     # likenesses buy nothing while still costing clustering and training time.
@@ -105,6 +121,13 @@ class CaptureSettings:
     review_capture_interval_seconds: int = 60 * 60
 
 
+# The settings a user can change, with their defaults.
+UNKNOWN_PHOTO_LIMITS = {
+    name: getattr(CaptureSettings, name)
+    for name in ("unknown_photo_interval_seconds", "unknown_photos_per_day")
+}
+
+
 @dataclass
 class CaptureDecision:
     """Why a face was or was not captured. The reason is for logs and tests."""
@@ -112,6 +135,7 @@ class CaptureDecision:
     capture: bool
     record_sighting: bool
     reason: str
+    uses_daily_limit: bool = False
 
 
 @dataclass
@@ -121,6 +145,7 @@ class _Track:
     consecutive: int = 0
     last_seen: float = 0.0
     box: Tuple[int, int, int, int] = (0, 0, 0, 0)
+    last_photo: Optional[float] = None
 
 
 class CapturePolicy:
@@ -141,28 +166,63 @@ class CapturePolicy:
     def __init__(self, settings: Optional[CaptureSettings] = None):
         self.settings = settings or CaptureSettings()
         self._tracks: Dict[str, _Track] = {}
+        self._track_numbers = itertools.count()
         self._last_capture: Dict[str, float] = {}
         self._last_sighting: Dict[str, float] = {}
+        # When each unidentified person was photographed in the last day.
+        self._unknown_photos: Dict[str, Deque[float]] = {}
 
     # ---------------------------------------------------------------- tracking
 
     @staticmethod
-    def _overlaps(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> bool:
+    def _box(face: dict) -> Tuple[int, int, int, int]:
+        location = face.get("location") or {}
+        return (
+            int(location.get("top", 0)), int(location.get("right", 0)),
+            int(location.get("bottom", 0)), int(location.get("left", 0)),
+        )
+
+    @staticmethod
+    def _overlap(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> float:
+        """How much of the smaller face box lies in the other, from 0 to 1."""
+        at, ar, ab, al = a
+        bt, br, bb, bl = b
+        if ar <= bl or br <= al or ab <= bt or bb <= at:
+            return 0.0
+
+        overlap = (min(ar, br) - max(al, bl)) * (min(ab, bb) - max(at, bt))
+        smaller = min(max(1, (ar - al) * (ab - at)), max(1, (br - bl) * (bb - bt)))
+        return overlap / smaller
+
+    def _closest_track(self, box: Tuple[int, int, int, int],
+                       now: float) -> Tuple[float, Optional[str]]:
         """
-        Whether two face boxes are plausibly the same face one pass apart.
+        The nameless track a face most plausibly continues, and how well it fits.
 
         Generous on purpose: a person walking moves noticeably between passes,
         and treating that as a new face would reset the confirmation count and
         mean real people were never captured at all.
-        """
-        at, ar, ab, al = a
-        bt, br, bb, bl = b
-        if ar <= bl or br <= al or ab <= bt or bb <= at:
-            return False
 
-        overlap = (min(ar, br) - max(al, bl)) * (min(ab, bb) - max(at, bt))
-        smaller = min(max(1, (ar - al) * (ab - at)), max(1, (br - bl) * (bb - bt)))
-        return overlap / smaller >= 0.2
+        A track already seen at this moment belongs to another face in the same
+        frame. Two people standing close together overlap too.
+        """
+        gap = self.settings.motion_sticky_seconds
+        fits = [(self._overlap(track.box, box), key)
+                for key, track in self._tracks.items()
+                if key.startswith("box:") and track.last_seen != now
+                and now - track.last_seen <= gap]
+        fit, key = max(fits, default=(0.0, None))
+        return (fit, key) if fit >= 0.2 else (0.0, None)
+
+    def familiar_first(self, faces: List[dict], now: float) -> List[dict]:
+        """
+        One frame's faces, those that best continue a track before newcomers.
+
+        Otherwise somebody stepping up beside a stranger could take over their
+        track, and be passed over as photographed a moment ago.
+        """
+        return sorted(faces, reverse=True,
+                      key=lambda face: self._closest_track(self._box(face), now)[0])
 
     def _track_key(self, face: dict, box: Tuple[int, int, int, int], now: float) -> str:
         """
@@ -175,16 +235,12 @@ class CapturePolicy:
         if name != UNKNOWN_NAME:
             return f"name:{name}"
 
-        gap = self.settings.motion_sticky_seconds
-        for key, track in self._tracks.items():
-            if not key.startswith("box:"):
-                continue
-            if now - track.last_seen > gap:
-                continue
-            if self._overlaps(track.box, box):
-                return key
+        _, key = self._closest_track(box, now)
+        if key:
+            return key
 
-        return f"box:{now:.3f}"
+        # Numbered, because faces in one frame are seen at the same moment.
+        return f"box:{next(self._track_numbers)}"
 
     def _prune(self, now: float) -> None:
         """Forget tracks nothing has continued, so the dictionary cannot grow."""
@@ -224,18 +280,14 @@ class CapturePolicy:
                 cases per cluster rather than per the literal name 'Unknown'
             person_is_known: whether the name corresponds to an enrolled person
             person_confirmed: whether a human has vouched for this identity. An
-                unconfirmed, system-named person keeps every likeness, because
+                unconfirmed, system-named person keeps a photo a minute, because
                 those are the faces somebody still has to identify — and a face
                 cannot be identified from a record that kept no picture of it.
-            now: injected clock, for tests
+            now: when the frame was taken, the same for every face in it
         """
         now = time.time() if now is None else now
         name = (face.get("name") or UNKNOWN_NAME).strip() or UNKNOWN_NAME
-        location = face.get("location") or {}
-        box = (
-            int(location.get("top", 0)), int(location.get("right", 0)),
-            int(location.get("bottom", 0)), int(location.get("left", 0)),
-        )
+        box = self._box(face)
 
         self._prune(now)
 
@@ -256,6 +308,12 @@ class CapturePolicy:
             return CaptureDecision(True, sighting, "camera set to capture all faces")
 
         known = person_is_known if person_is_known is not None else name != UNKNOWN_NAME
+
+        # Named by the system, not by a person. Clustering hands out unknownN
+        # without recording anybody, so a placeholder with no record counts too:
+        # treating it as somebody enrolled cut unknown people to a photo a day.
+        unidentified = person_confirmed is False or (
+            person_confirmed is None and bool(AUTO_UNKNOWN_NAME.match(name)))
 
         # Checked before the persistence gate on purpose. Someone enrolled whose
         # likeness is already current needs no capture at all, so making them
@@ -281,7 +339,7 @@ class CapturePolicy:
         # "already captured today". Both describe work still outstanding, and
         # the daily throttle exists for people whose likeness is already
         # settled.
-        if (known and not borderline and person_confirmed is not False
+        if (known and not borderline and not unidentified
                 and self._captured_recently(name, camera_id, now)):
             return CaptureDecision(False, sighting,
                                    "already captured for this person today")
@@ -296,7 +354,7 @@ class CapturePolicy:
                 f"seen {track.consecutive} of {needed} passes",
             )
 
-        # An identity nobody has vouched for keeps everything.
+        # An identity nobody has vouched for keeps far more than a settled one.
         #
         # The suppression rules below all assume the person is settled: their
         # likeness is current, their cluster is well represented, there is
@@ -304,15 +362,18 @@ class CapturePolicy:
         # named itself and a human has not yet confirmed — that is precisely the
         # work still outstanding, and it cannot be done from a detection with no
         # picture attached.
-        #
-        # Deliberately keyed on confirmation rather than on the name. The system
-        # auto-names a cluster and trains it, which used to make it LOOK named
-        # and silently switch it to the economical rules — turning off retention
-        # exactly when the identification work began.
-        if person_confirmed is False:
-            self._note_capture(name, camera_id, now)
+        if unidentified:
+            if self._captured_recently(name, camera_id, now,
+                                       interval=self.settings.unknown_photo_interval_seconds):
+                return CaptureDecision(
+                    False, sighting, "unconfirmed identity, photographed a moment ago")
+            if self._daily_photos_spent(name, camera_id, now):
+                return CaptureDecision(
+                    False, sighting, "unconfirmed identity, daily photo limit reached")
+            self._note_unknown_photo(name, camera_id, now)
             return CaptureDecision(
-                True, sighting, "unconfirmed identity — keeping every likeness")
+                True, sighting, "unconfirmed identity — keeping photos to review",
+                uses_daily_limit=True)
 
         if borderline:
             # After the persistence gate on purpose. A doubtful match should not
@@ -376,17 +437,82 @@ class CapturePolicy:
                     False, sighting,
                     f"cluster already holds {cluster_face_count} faces",
                 )
-            self._note_capture(name, camera_id, now)
+            refused = self._refuse_nameless(track, camera_id, now)
+            if refused:
+                return refused
             return CaptureDecision(
                 True, sighting,
                 f"cluster holds {cluster_face_count} faces but has not been "
                 f"trained into a profile yet",
+                uses_daily_limit=True,
             )
 
-        self._note_capture(name, camera_id, now)
-        return CaptureDecision(True, sighting, "new or under-represented face")
+        refused = self._refuse_nameless(track, camera_id, now)
+        if refused:
+            return refused
+        return CaptureDecision(True, sighting, "new or under-represented face",
+                               uses_daily_limit=True)
 
     # ----------------------------------------------------------------- helpers
+
+    def _refuse_nameless(self, track: _Track, camera_id: str,
+                         now: float) -> Optional[CaptureDecision]:
+        """
+        Why not to photograph a face with no name at all, or None after noting it.
+
+        All of these are called Unknown, so the name cannot say whether this is
+        the person photographed a moment ago. The track can. Past the daily
+        limit somebody new is still photographed, but only one a minute, because
+        a stranger with no picture can never be identified.
+
+        A refusal records no sighting either: a photo from the last minute
+        already shows somebody was there, and an Unknown row with no picture is
+        one nobody can act on.
+        """
+        interval = self.settings.unknown_photo_interval_seconds
+        if track.last_photo is not None and now - track.last_photo < interval:
+            return CaptureDecision(False, False, "photographed a moment ago")
+        if (self._daily_photos_spent(UNKNOWN_NAME, camera_id, now)
+                and self._captured_recently(UNKNOWN_NAME, camera_id, now, interval=interval)):
+            return CaptureDecision(False, False, "daily photo limit reached")
+        track.last_photo = now
+        self._note_unknown_photo(UNKNOWN_NAME, camera_id, now)
+        return None
+
+    def _daily_photos_spent(self, name: str, camera_id: str, now: float) -> bool:
+        photos = self._unknown_photos.get(self._scope(name, camera_id))
+        if not photos:
+            return False
+        while photos and now - photos[0] >= DAY_SECONDS:
+            photos.popleft()
+        return len(photos) >= self.settings.unknown_photos_per_day
+
+    def _note_unknown_photo(self, name: str, camera_id: str, now: float) -> None:
+        self._note_capture(name, camera_id, now)
+        self._unknown_photos.setdefault(self._scope(name, camera_id), deque()).append(now)
+
+    def photo_not_saved(self, name: str, camera_id: str) -> None:
+        """
+        Give back the place in the daily limit of the photo just decided on.
+
+        The wait before the next one still applies, so a full disk is not tried
+        again on every pass.
+        """
+        photos = self._unknown_photos.get(self._scope(name, camera_id))
+        if photos:
+            photos.pop()
+
+    def seed_photos(self, name: str, camera_id: str, taken: Iterable[float]) -> None:
+        """
+        Tell the policy about photos taken in the last day, before a restart.
+
+        Without it the daily limit would start again with every launch.
+        """
+        scope = self._scope(name, camera_id)
+        photos = sorted([*taken, *self._unknown_photos.get(scope, ())])
+        if photos:
+            self._unknown_photos[scope] = deque(photos)
+            self.seed_last_capture(name, camera_id, photos[-1])
 
     @staticmethod
     def _scope(name: str, camera_id: str) -> str:
