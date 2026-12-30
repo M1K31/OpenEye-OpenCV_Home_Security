@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `reset_admin_password.py` takes `--username` and `--list`.
 - The People page lists anyone named on detections who has no profile, and restores the ones you choose.
 - Choose how often, and how many times a day, each camera photographs an unknown person (AI & Faces settings).
+- Set how often faces are grouped, and how many new ones start it, on the Face Clustering page. The schedule and its on/off switch are kept across restarts.
 - Rename a person from the People page. Their detections, clusters, training, automations and linked account follow.
 
 ### Fixed
@@ -27,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cluster could be pictured by somebody moved out of it. If photos cannot be written, moving faces now says so and finishes the rest.
 - Somebody the app had named unknown1 was photographed once a day per camera, too few to review, while a face with no name was photographed every couple of seconds. Both now get up to one photo a minute and 200 a day. Past that, faces not grouped yet share one photo a minute.
 - Storage cleanup could delete the photos of unknown people once they were grouped.
+- Faces were grouped again every hour with nothing new to group, and the app stopped answering until it finished. It now runs in the background, only when new faces are waiting, and never twice at once.
+- "Search" for a person's past events always failed. The scheduled search failed on every face too; it now names only faces nobody has named or grouped.
+- The clustering rate stayed near 0% however many faces were grouped.
+- A one-off past-face search changed the settings of the scheduled one.
 - Quitting and reopening could photograph a known person again the same day, or skip the next day, depending on the time zone. Naming somebody changed how they are photographed only after a restart.
 - Deleting a person left their record and snapshots behind. Deleting every face in a cluster left the pictures and the training.
 - Deleting a named cluster reset its faces to Unknown. They now keep the name somebody chose.

@@ -439,7 +439,7 @@ const FaceManagementPage = ({ embedded = false }) => {
 
     try {
       const response = await apiClient.post(
-        `/scheduled/search-person/${encodeURIComponent(searchingPerson)}`,
+        `/scheduled-tasks/search-person/${encodeURIComponent(searchingPerson)}`,
         {
           tolerance: searchTolerance,
           hours_back: searchHoursBack,

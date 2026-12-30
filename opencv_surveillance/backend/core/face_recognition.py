@@ -43,6 +43,9 @@ except ImportError:
 # background subtractor can corrupt memory when running in parallel threads
 _face_recognition_lock = threading.Lock()
 
+# Held while the encodings file is written.
+_encodings_file_lock = threading.Lock()
+
 # Flag to indicate training is in progress (for UI feedback)
 _training_in_progress = False
 
@@ -169,8 +172,7 @@ class FaceRecognitionManager:
         if method.lower() in ["hog", "cnn"]:
             self.detection_method = method.lower()
             logger.info(f"Detection method set to: {self.detection_method}")
-            # Save settings to persist across restarts
-            self.save_encodings()
+            self._save_settings()
         else:
             logger.warning(f"Invalid detection method: {method}")
 
@@ -178,8 +180,7 @@ class FaceRecognitionManager:
         """Set recognition confidence threshold (0.0 - 1.0, lower = stricter)"""
         self.recognition_threshold = max(0.0, min(1.0, threshold))
         logger.info(f"Recognition threshold set to: {self.recognition_threshold}")
-        # Save settings to persist across restarts
-        self.save_encodings()
+        self._save_settings()
 
     def train_face_recognition(self) -> Dict:
         """
@@ -630,32 +631,64 @@ class FaceRecognitionManager:
         Encodings are 128-d float vectors and serialize cleanly as lists.
         """
         try:
-            data = {
-                "version": 2,
-                "encodings": [
-                    np.asarray(enc, dtype=np.float64).tolist()
-                    for enc in self.known_face_encodings
-                ],
-                "names": list(self.known_face_names),
-                "threshold": self.recognition_threshold,
-                "method": self.detection_method,
-            }
-            json_path = self._encodings_json_path()
-            tmp_path = json_path + ".tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f)
-            os.replace(tmp_path, json_path)  # atomic write
-            try:
-                os.chmod(json_path, 0o600)
-            except OSError:
-                pass
-            logger.info(f"Encodings saved to: {json_path}")
+            with _encodings_file_lock:
+                self._write_encodings(
+                    [np.asarray(enc, dtype=np.float64).tolist()
+                     for enc in self.known_face_encodings],
+                    list(self.known_face_names))
         except Exception as e:
             logger.error(f"Error saving encodings: {e}")
 
-    def load_encodings(self):
+    def _save_settings(self):
         """
-        Load face encodings from the JSON store.
+        Keep the threshold and method for the next start.
+
+        The faces already in the file stay as they are: the ones in memory may
+        belong to a training that has not finished.
+        """
+        try:
+            with _encodings_file_lock:
+                saved = self._read_encodings()
+                if saved is None and os.path.exists(self._encodings_json_path()):
+                    return  # unreadable, which is logged; do not replace it
+                saved = saved or {}
+                self._write_encodings(saved.get("encodings", []), saved.get("names", []))
+        except Exception as e:
+            logger.error(f"Error saving face recognition settings: {e}")
+
+    def _write_encodings(self, encodings: List[List[float]], names: List[str]):
+        data = {
+            "version": 2,
+            "encodings": encodings,
+            "names": names,
+            "threshold": self.recognition_threshold,
+            "method": self.detection_method,
+        }
+        json_path = self._encodings_json_path()
+        tmp_path = json_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp_path, json_path)  # atomic write
+        try:
+            os.chmod(json_path, 0o600)
+        except OSError:
+            pass
+        logger.info(f"Encodings saved to: {json_path}")
+
+    def saved_faces(self) -> Tuple[List[np.ndarray], List[str]]:
+        """
+        The encodings of the last finished training, and whose each one is.
+
+        The lists in memory change one after the other while training runs, so a
+        search that must not mix them up reads these.
+        """
+        data = self._read_encodings() or {}
+        return ([np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])],
+                data.get("names", []))
+
+    def _read_encodings(self) -> Optional[dict]:
+        """
+        Read the JSON store, or return None if there is none that can be read.
 
         Legacy ``.pkl`` files are intentionally NOT deserialized: calling
         ``pickle.load`` on a writable data file is a code-execution vector
@@ -673,29 +706,45 @@ class FaceRecognitionManager:
                 )
             else:
                 logger.info("No existing encodings file found")
-            return
+            return None
 
         try:
             with open(json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-
-            self.known_face_encodings = [
-                np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])
-            ]
-            self.known_face_names = data.get("names", [])
-            self.recognition_threshold = data.get("threshold", 0.6)
-            self.detection_method = data.get("method", "hog")
-
-            # Update statistics
-            self.statistics["total_encodings"] = len(self.known_face_encodings)
-            self.statistics["total_people"] = len(set(self.known_face_names))
-
-            logger.info(
-                f"Loaded {len(self.known_face_encodings)} encodings for "
-                f"{len(set(self.known_face_names))} people"
-            )
-        except Exception as e:
+                return json.load(f)
+        except (OSError, ValueError) as e:
             logger.error(f"Error loading encodings: {e}")
+            return None
+
+    def load_encodings(self):
+        """
+        Load face encodings from the JSON store.
+
+        Waits for a training under way, which can take minutes, so call it off
+        the event loop.
+        """
+        with _face_recognition_lock:
+            data = self._read_encodings()
+            if data is None:
+                return
+
+            try:
+                self.known_face_encodings = [
+                    np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])
+                ]
+                self.known_face_names = data.get("names", [])
+                self.recognition_threshold = data.get("threshold", 0.6)
+                self.detection_method = data.get("method", "hog")
+
+                # Update statistics
+                self.statistics["total_encodings"] = len(self.known_face_encodings)
+                self.statistics["total_people"] = len(set(self.known_face_names))
+
+                logger.info(
+                    f"Loaded {len(self.known_face_encodings)} encodings for "
+                    f"{len(set(self.known_face_names))} people"
+                )
+            except Exception as e:
+                logger.error(f"Error loading encodings: {e}")
 
     def recognize_faces_in_frame(
         self, frame: np.ndarray,
@@ -959,17 +1008,18 @@ class FaceRecognitionManager:
             logger.info(f"Deleted person: {person_name}")
 
             # Remove encodings for this person from memory (fast operation)
-            indices_to_remove = [i for i, name in enumerate(self.known_face_names) if name == person_name]
-            for i in sorted(indices_to_remove, reverse=True):
-                del self.known_face_encodings[i]
-                del self.known_face_names[i]
-            
-            # Update statistics
-            self.statistics["total_people"] = len(set(self.known_face_names))
-            self.statistics["total_encodings"] = len(self.known_face_encodings)
-            
-            # Save updated encodings
-            self.save_encodings()
+            with _face_recognition_lock:
+                indices_to_remove = [i for i, name in enumerate(self.known_face_names) if name == person_name]
+                for i in sorted(indices_to_remove, reverse=True):
+                    del self.known_face_encodings[i]
+                    del self.known_face_names[i]
+
+                # Update statistics
+                self.statistics["total_people"] = len(set(self.known_face_names))
+                self.statistics["total_encodings"] = len(self.known_face_encodings)
+
+                # Save updated encodings
+                self.save_encodings()
             
             # Optionally retrain model (can be slow, caller should use background task)
             if auto_train:
