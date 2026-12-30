@@ -45,6 +45,37 @@ def get_app_loop() -> Optional[asyncio.AbstractEventLoop]:
     return _app_loop
 
 
+def run_from_thread(coro) -> bool:
+    """Run a coroutine on the app's event loop from a camera thread.
+
+    Camera threads have no loop of their own. Returns False, having logged it,
+    if the app's loop is not running. Never raises.
+    """
+    loop = _app_loop
+    try:
+        if loop is None or loop.is_closed() or not loop.is_running():
+            raise RuntimeError("the app's event loop is not running")
+        task = _log_failure(coro)
+        try:
+            asyncio.run_coroutine_threadsafe(task, loop)
+        except Exception:
+            task.close()
+            raise
+        return True
+    except Exception as error:
+        coro.close()
+        logger.warning("Dropped a background task from a camera thread: %s", error)
+        return False
+
+
+async def _log_failure(coro) -> None:
+    """Nobody waits for the result, so a failure has to be logged here."""
+    try:
+        await coro
+    except Exception:
+        logger.exception("A background task from a camera thread failed")
+
+
 def check_cooldown(key: Any, seconds: int) -> tuple[bool, int]:
     """Return (allowed, suppressed_count_to_report).
 
