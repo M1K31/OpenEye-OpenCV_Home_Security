@@ -8,6 +8,7 @@ Alert Manager - Coordinates alert triggering and notification sending
 import logging
 from typing import Dict, Any, Optional
 from datetime import datetime
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from backend.services.notification_service import get_notification_service
@@ -381,6 +382,54 @@ class AlertManager:
                     subject=subject,
                     message=message,
                     event_data=event_data,
+                )
+
+    def has_recipient(self, db: Session) -> bool:
+        """Whether anyone's Alert Settings name a channel and where to send."""
+        table = alert_models.AlertConfiguration
+        return db.query(table.id).filter(or_(
+            *(and_(enabled, address.isnot(None), address != "") for enabled, address in (
+                (table.email_enabled, table.email_address),
+                (table.sms_enabled, table.phone_number),
+                (table.push_enabled, table.push_token),
+                (table.webhook_enabled, table.webhook_url),
+            ))
+        )).first() is not None
+
+    async def trigger_automation_alert(
+        self,
+        camera_id: str,
+        person_name: str,
+        message: str,
+        alert_type: str = "person_detection",
+        rule_id: Optional[int] = None,
+    ):
+        """
+        Send an automation rule's alert to everyone, outside their quiet hours.
+
+        The rule's own cooldown sets the pace. A person's minimum time between
+        alerts is not applied on top: both default to five minutes, and the
+        second would drop every other alert.
+        """
+        title = {"security": "Security Alert", "notification": "Notification"}.get(
+            alert_type, "Person Detected")
+        with get_db_context() as db:
+            for config in db.query(alert_models.AlertConfiguration).all():
+                if self._is_quiet_hours(config):
+                    continue
+
+                await self._send_notifications(
+                    db=db,
+                    config=config,
+                    event_type="automation",
+                    camera_id=camera_id,
+                    subject=f"{title}: {person_name}",
+                    message=message,
+                    event_data={
+                        "person_name": person_name,
+                        "alert_type": alert_type,
+                        "rule_id": rule_id,
+                    },
                 )
 
     async def trigger_object_detection_alert(

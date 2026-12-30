@@ -256,44 +256,31 @@ def execute_alert_action(
     action_config: Dict[str, Any],
     person_name: str,
     camera_id: str,
-    db: Any
+    db: Any,
+    rule_id: Optional[int] = None
 ) -> Dict[str, Any]:
-    """Execute an alert action (creates an alert in the database)"""
-    message = action_config.get('message', f'{person_name} detected at {camera_id}')
-    alert_type = action_config.get('alert_type', 'person_detection')
-    
-    try:
-        # Create alert in database
-        alert = models.Alert(
-            message=message,
-            alert_type=alert_type,
-            camera_id=camera_id,
-            metadata=json.dumps({
-                "person_name": person_name,
-                "source": "automation_rule"
-            })
-        )
-        
-        db.add(alert)
-        db.commit()
-        
-        logger.info(f"🚨 ALERT: Created alert for {person_name} on {camera_id}")
-        
-        return {
-            "type": "alert",
-            "success": True,
-            "alert_id": alert.id,
-            "message": message
-        }
-    
-    except Exception as e:
-        logger.error(f"Alert creation failed: {e}")
-        db.rollback()
-        return {
-            "type": "alert",
-            "success": False,
-            "error": str(e)
-        }
+    """Alert everyone with Alert Settings, through the channels they chose there.
+
+    Each delivery is recorded in the notification log on that page.
+    """
+    message = action_config.get('message') or f'{person_name} detected at {camera_id}'
+
+    from backend.core.alert_manager import get_alert_manager
+    from backend.core.notification_dispatch import run_from_thread
+    manager = get_alert_manager()
+    if not manager.has_recipient(db):
+        error = "Nobody has a way to receive alerts. Add one in Alert Settings."
+        logger.warning(f"Alert action for {person_name}: {error}")
+        return {"type": "alert", "success": False, "error": error}
+
+    queued = run_from_thread(manager.trigger_automation_alert(
+        camera_id=camera_id,
+        person_name=person_name,
+        message=message,
+        alert_type=action_config.get('alert_type') or 'person_detection',
+        rule_id=rule_id,
+    ))
+    return {"type": "alert", "success": queued, "queued": queued, "message": message}
 
 
 def execute_device_scan_action(
@@ -435,7 +422,7 @@ def execute_action(
             return execute_webhook_action(action_config, person_name, camera_id)
         
         elif action_type == 'alert':
-            return execute_alert_action(action_config, person_name, camera_id, db)
+            return execute_alert_action(action_config, person_name, camera_id, db, rule_id)
 
         elif action_type in ('device_scan', 'scan_request'):
             return execute_device_scan_action(action_config, person_name, camera_id)

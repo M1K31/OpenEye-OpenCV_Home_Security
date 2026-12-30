@@ -378,6 +378,7 @@ const AutomationsPage = () => {
               <option value="security">Security Alert</option>
               <option value="notification">Notification</option>
             </select>
+            <small>Goes to everyone with a channel in Alert Settings, outside their quiet hours.</small>
           </div>
         );
 
