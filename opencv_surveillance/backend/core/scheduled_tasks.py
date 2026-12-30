@@ -339,7 +339,7 @@ class ScheduledTasksManager:
             current_encodings = len(face_manager.known_face_encodings)
 
             # Reload to check for new faces
-            face_manager.load_encodings()
+            await asyncio.to_thread(face_manager.load_encodings)
             new_encodings = len(face_manager.known_face_encodings)
             new_faces_count = new_encodings - current_encodings
 

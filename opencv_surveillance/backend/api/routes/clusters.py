@@ -4,6 +4,7 @@
 API routes for face clustering
 """
 
+import asyncio
 import logging
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
@@ -831,7 +832,7 @@ async def export_cluster_and_train(
         db.commit()
 
         # Reload face encodings to include new faces
-        face_manager.load_encodings()
+        await asyncio.to_thread(face_manager.load_encodings)
 
         # Trigger retroactive search in background
         from backend.core.scheduled_tasks import get_scheduled_tasks_manager, TaskType

@@ -716,29 +716,35 @@ class FaceRecognitionManager:
             return None
 
     def load_encodings(self):
-        """Load face encodings from the JSON store."""
-        data = self._read_encodings()
-        if data is None:
-            return
+        """
+        Load face encodings from the JSON store.
 
-        try:
-            self.known_face_encodings = [
-                np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])
-            ]
-            self.known_face_names = data.get("names", [])
-            self.recognition_threshold = data.get("threshold", 0.6)
-            self.detection_method = data.get("method", "hog")
+        Waits for a training under way, which can take minutes, so call it off
+        the event loop.
+        """
+        with _face_recognition_lock:
+            data = self._read_encodings()
+            if data is None:
+                return
 
-            # Update statistics
-            self.statistics["total_encodings"] = len(self.known_face_encodings)
-            self.statistics["total_people"] = len(set(self.known_face_names))
+            try:
+                self.known_face_encodings = [
+                    np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])
+                ]
+                self.known_face_names = data.get("names", [])
+                self.recognition_threshold = data.get("threshold", 0.6)
+                self.detection_method = data.get("method", "hog")
 
-            logger.info(
-                f"Loaded {len(self.known_face_encodings)} encodings for "
-                f"{len(set(self.known_face_names))} people"
-            )
-        except Exception as e:
-            logger.error(f"Error loading encodings: {e}")
+                # Update statistics
+                self.statistics["total_encodings"] = len(self.known_face_encodings)
+                self.statistics["total_people"] = len(set(self.known_face_names))
+
+                logger.info(
+                    f"Loaded {len(self.known_face_encodings)} encodings for "
+                    f"{len(set(self.known_face_names))} people"
+                )
+            except Exception as e:
+                logger.error(f"Error loading encodings: {e}")
 
     def recognize_faces_in_frame(
         self, frame: np.ndarray,

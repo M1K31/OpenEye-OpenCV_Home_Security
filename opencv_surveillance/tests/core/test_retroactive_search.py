@@ -200,3 +200,23 @@ def test_deleting_somebody_waits_for_training_to_finish(known):
         assert known.known_face_names == ["Ana", "Ben"]
     deleting.join(5)
     assert known.saved_faces()[1] == known.known_face_names == ["Ana"]
+
+
+def test_reloading_waits_for_training_without_holding_up_the_app(
+        known, db_session, monkeypatch):
+    """A reload in the middle put the last training's faces among the new ones."""
+    monkeypatch.setattr(scheduled_tasks, "get_db_context",
+                        lambda: contextlib.nullcontext(db_session))
+    known.known_face_names = ["Ana"]
+    known.known_face_encodings = [face_like(0.0)]
+
+    async def retrain():
+        with face_recognition._face_recognition_lock:
+            task = asyncio.create_task(
+                scheduled_tasks.ScheduledTasksManager()._run_model_retrain({}))
+            await asyncio.sleep(0.3)
+            assert known.known_face_names == ["Ana"]
+        await task
+
+    asyncio.run(retrain())
+    assert known.known_face_names == ["Ana", "Ben"]
