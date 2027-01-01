@@ -270,6 +270,15 @@ class CaptureClient:
         self._backoff = self.RESTART_BACKOFF_MIN
         self._started_at = 0.0
 
+        # A network stream has its own time limits for opening and for silence.
+        # Replacing the worker sooner would cut off a stream still within them.
+        self._open_limit = self._read_limit = 0.0
+        from backend.core.capture_backend import (
+            is_network_stream, stream_open_timeout, stream_read_timeout)
+        if is_network_stream(source):
+            self._open_limit = stream_open_timeout(source)
+            self._read_limit = stream_read_timeout(source)
+
     # -- lifecycle ---------------------------------------------------------
 
     def start(self) -> bool:
@@ -396,6 +405,7 @@ class CaptureClient:
         """
         if not self.is_alive():
             return True
+        silence_allowed = max(self.STALL_TIMEOUT, self._read_limit)
         age = self.seconds_since_frame()
         if age is None:
             # Never produced anything. Allow the stall window from spawn for the
@@ -405,8 +415,8 @@ class CaptureClient:
             # nothing ever retrying it.
             if not self._started_at:
                 return False
-            return (time.time() - self._started_at) > self.STALL_TIMEOUT
-        return age > self.STALL_TIMEOUT
+            return (time.time() - self._started_at) > self._open_limit + silence_allowed
+        return age > silence_allowed
 
     def restart_if_needed(self) -> bool:
         """

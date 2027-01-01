@@ -32,7 +32,8 @@ import sys
 import cv2
 
 __all__ = ["local_device_backend", "open_local_device", "backend_name",
-           "open_stream", "stream_read_timeout"]
+           "open_stream", "is_network_stream", "stream_open_timeout",
+           "stream_read_timeout"]
 
 
 def local_device_backend() -> int:
@@ -59,8 +60,28 @@ def open_local_device(index: int) -> "cv2.VideoCapture":
     return cv2.VideoCapture(index, local_device_backend())
 
 
-def stream_read_timeout() -> float:
+# OpenCV's own limit, kept for HLS: a playlist is silent for a whole segment at a
+# time, often 10 seconds.
+HLS_TIMEOUT = 30.0
+
+
+def is_network_stream(source) -> bool:
+    return str(source).startswith(("rtsp://", "rtsps://", "http://", "https://"))
+
+
+def _is_hls(source) -> bool:
+    return ".m3u8" in str(source)
+
+
+def stream_open_timeout(source) -> float:
+    """Seconds a network stream may take to open."""
+    return float(os.getenv("OPENEYE_STREAM_OPEN_TIMEOUT", HLS_TIMEOUT if _is_hls(source) else 15))
+
+
+def stream_read_timeout(source) -> float:
     """Seconds without data after which a network stream counts as gone."""
+    if _is_hls(source):
+        return HLS_TIMEOUT
     return float(os.getenv("OPENEYE_STREAM_READ_TIMEOUT", "10"))
 
 
@@ -73,15 +94,12 @@ def open_stream(source: str) -> "cv2.VideoCapture":
     OpenCV's default of 30 seconds for every read from a silent camera.
     """
     limits = []
-    if str(source).startswith(("rtsp://", "rtsps://", "http://", "https://")):
+    if is_network_stream(source):
         os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
             "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;250000"
         )
-        # An HLS playlist is silent for a whole segment at a time, often 10s.
-        if ".m3u8" not in source:
-            open_timeout = float(os.getenv("OPENEYE_STREAM_OPEN_TIMEOUT", "15"))
-            limits = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(open_timeout * 1000),
-                      cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(stream_read_timeout() * 1000)]
+        limits = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(stream_open_timeout(source) * 1000),
+                  cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(stream_read_timeout(source) * 1000)]
     capture = cv2.VideoCapture(source, cv2.CAP_FFMPEG, limits)
     try:
         capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)

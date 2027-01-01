@@ -113,14 +113,14 @@ def test_a_camera_that_accepts_the_connection_but_says_nothing_is_given_up_on(mo
 
 @pytest.fixture
 def worker(monkeypatch):
-    """A capture in its own process, which delivers this many frames and then dies."""
+    """A capture in its own process, which delivers this many frames and then dies or hangs."""
     monkeypatch.setattr(camera_manager, "CAPTURE_ISOLATION", True)
     monkeypatch.setenv("OPENEYE_CAPTURE_FACTORY", "tests.fake_capture:open_fake")
 
-    def start(frames):
+    def start(frames, then="fail", source="0"):
         monkeypatch.setenv("OPENEYE_FAKE_FRAMES", str(frames))
-        monkeypatch.setenv("OPENEYE_FAKE_THEN", "fail")
-        client = capture_process.CaptureClient("0", "gate")
+        monkeypatch.setenv("OPENEYE_FAKE_THEN", then)
+        client = capture_process.CaptureClient(source, "gate")
         client.start()
         return client
 
@@ -141,3 +141,42 @@ def test_workers_for_an_absent_camera_are_started_less_and_less_often(watch, wor
     # being replaced, so reading the delay right after it is a race.
     assert _wait_for(lambda: client._backoff >= 0.05 * 2 ** 3, 30), "the delay never grew"
     assert client.restart_count >= 3
+
+
+@pytest.mark.parametrize("source, frames, allowed", [
+    ("rtsp://camera/stream", 0, 1.5),        # still opening
+    ("http://camera/live.m3u8", 2, 3.0),     # between two HLS segments
+])
+def test_a_worker_is_not_replaced_within_its_streams_own_limits(
+        worker, monkeypatch, source, frames, allowed):
+    monkeypatch.setenv("OPENEYE_STREAM_OPEN_TIMEOUT", "1")
+    monkeypatch.setenv("OPENEYE_STREAM_READ_TIMEOUT", "0.5")
+    monkeypatch.setattr(capture_backend, "HLS_TIMEOUT", 3.0)
+    monkeypatch.setattr(capture_process.CaptureClient, "STALL_TIMEOUT", 0.5)
+    client = worker(frames=frames, then="hang", source=source)
+    try:
+        if frames:
+            assert _wait_for(lambda: client.seconds_since_frame() is not None)
+        quiet_since = time.time()
+        time.sleep(0.8)
+        assert not client.needs_restart(), "replaced while it was still allowed to be silent"
+        assert _wait_for(client.needs_restart), "never replaced"
+        assert time.time() - quiet_since < allowed + 1
+    finally:
+        client.stop()
+
+
+@pytest.mark.parametrize("source, limits", [
+    ("rtsp://camera/stream", (7000, 4000)),
+    ("https://camera/index.m3u8", (7000, 30000)),
+])
+def test_the_configured_limits_reach_the_stream(monkeypatch, source, limits):
+    monkeypatch.setenv("OPENEYE_STREAM_OPEN_TIMEOUT", "7")
+    monkeypatch.setenv("OPENEYE_STREAM_READ_TIMEOUT", "4")
+    given = []
+    monkeypatch.setattr(capture_backend.cv2, "VideoCapture",
+                        lambda _source, _api, params: given.extend(params) or Stream(threading.Event()))
+    capture_backend.open_stream(source)
+    cv2 = capture_backend.cv2
+    assert given == [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, limits[0],
+                     cv2.CAP_PROP_READ_TIMEOUT_MSEC, limits[1]]

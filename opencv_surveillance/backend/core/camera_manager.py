@@ -1560,7 +1560,7 @@ class RTSPCamera(Camera):
         RECONNECT_AFTER_FAILURES of them would take minutes.
         """
         return (self._is_stream_source()
-                and time.monotonic() - self._last_good_read >= stream_read_timeout())
+                and time.monotonic() - self._last_good_read >= stream_read_timeout(self.source))
 
     def _maybe_reopen_dead_capture(self) -> bool:
         """
