@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `scripts/update-mac.sh` pulls main and builds it. With `--install` it also backs up, updates and restarts the Mac service, and puts the previous version back if the new one does not work.
 - Change Password dialog under Profile → Security. Its button used to open a blank page.
 - `reset_admin_password.py` takes `--username` and `--list`.
 - The People page lists anyone named on detections who has no profile, and restores the ones you choose.
