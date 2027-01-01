@@ -37,12 +37,12 @@ START_TIMEOUT="${OPENEYE_START_TIMEOUT:-120}"
 LABEL="com.smartindustries.openeye"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 GUI="gui/$(id -u)"
-REQUIREMENTS="requirements.txt requirements-face-recognition.txt requirements-ecosystem.txt"
 
 INSTALL=0
 ASSUME_YES=0
 PULL=1
 BACKUP=""
+LOCK="$BACKUP_ROOT/.update-in-progress"
 DATABASE=""
 PORT=""
 CHANGED_REQUIREMENTS=""
@@ -139,17 +139,24 @@ if current != heads:
 PY
 }
 
+restore_files() {
+    mv "$APP_DIR" "$BACKUP/app-that-failed" \
+        && copy_tree "$BACKUP/app" "$APP_DIR" \
+        && { [ ! -d "$BACKUP/venv" ] \
+             || { rm -rf "$DATA_ROOT/venv" && copy_tree "$BACKUP/venv" "$DATA_ROOT/venv"; }; } \
+        && rm -f "$DATABASE-wal" "$DATABASE-shm" \
+        && cp -p "$BACKUP/$(basename "$DATABASE")" "$DATABASE"
+}
+
 restore() {
     echo -e "${YELLOW}Putting the previous version back${NC}"
     stop_service || { echo -e "${RED}The new version does not stop. The backup is in $BACKUP${NC}" >&2; return 1; }
-    mv "$APP_DIR" "$BACKUP/app-that-failed"
-    copy_tree "$BACKUP/app" "$APP_DIR"
-    if [ -d "$BACKUP/venv" ]; then
-        rm -rf "$DATA_ROOT/venv"
-        copy_tree "$BACKUP/venv" "$DATA_ROOT/venv"
+    # Never start a half-restored copy: it would run old code on a database the
+    # failed version changed, and look fine.
+    if ! restore_files; then
+        echo -e "${RED}Putting the previous version back failed part way. OpenEye is left stopped.${NC}" >&2
+        return 1
     fi
-    rm -f "$DATABASE-wal" "$DATABASE-shm"
-    cp -p "$BACKUP/$(basename "$DATABASE")" "$DATABASE"
     start_service && wait_until_healthy
 }
 
@@ -160,10 +167,11 @@ finish() {
     case "$UNDO" in
         restart) start_service && wait_until_healthy ;;
         restore) restore ;;
-        *) exit "$status" ;;
+        *) rmdir "$LOCK"; exit "$status" ;;
     esac
-    # shellcheck disable=SC2181 # the result of whichever branch ran
-    if [ $? -eq 0 ]; then
+    local undone=$?
+    rmdir "$LOCK"
+    if [ "$undone" -eq 0 ]; then
         echo -e "${YELLOW}The update did not work. The previous version is running again.${NC}" >&2
     else
         echo -e "${RED}The update did not work, and OpenEye is NOT running.${NC}" >&2
@@ -172,6 +180,15 @@ finish() {
     fi
     [ "$status" -ne 0 ] || status=1
     exit "$status"
+}
+
+has_module() {
+    "$VENV_PY" -c 'import importlib.util, sys
+sys.exit(importlib.util.find_spec(sys.argv[1]) is None)' "$1"
+}
+
+find_changed_requirements() {
+    cmp -s "$SRC/$1" "$APP_DIR/$1" || CHANGED_REQUIREMENTS="$CHANGED_REQUIREMENTS $1"
 }
 
 check_install() {
@@ -194,10 +211,11 @@ print(url.database if url.drivername.startswith("sqlite") else "")' | tail -1)"
     [ -n "$DATABASE" ] && [ -f "$DATABASE" ] \
         || fail "Cannot find OpenEye's SQLite database, so it cannot be backed up. Nothing was changed."
 
-    local file
-    for file in $REQUIREMENTS; do
-        cmp -s "$SRC/$file" "$APP_DIR/$file" || CHANGED_REQUIREMENTS="$CHANGED_REQUIREMENTS $file"
-    done
+    find_changed_requirements requirements.txt
+    # Left out on purpose by some installs (OPENEYE_STANDALONE=1, or no compiler
+    # for dlib). An update must not add what the owner chose not to have.
+    ! has_module face_recognition || find_changed_requirements requirements-face-recognition.txt
+    ! has_module ecosystem_client || find_changed_requirements requirements-ecosystem.txt
 }
 
 install_update() {
@@ -214,13 +232,16 @@ install_update() {
         esac
     fi
 
-    BACKUP="$BACKUP_ROOT/$(date +%Y-%m-%d-%H%M%S)"
-    (umask 077; mkdir -p "$BACKUP_ROOT"; mkdir "$BACKUP")
-    cp -p "$PLIST" "$BACKUP/"
-    [ -z "$CHANGED_REQUIREMENTS" ] || copy_tree "$DATA_ROOT/venv" "$BACKUP/venv"
-
+    (umask 077; mkdir -p "$BACKUP_ROOT")
+    mkdir "$LOCK" 2>/dev/null \
+        || fail "Another update is running. If not, remove $LOCK and try again."
     trap finish EXIT
     trap 'exit 130' INT TERM
+
+    BACKUP="$BACKUP_ROOT/$(date +%Y-%m-%d-%H%M%S)"
+    (umask 077; mkdir "$BACKUP")
+    cp -p "$PLIST" "$BACKUP/"
+    [ -z "$CHANGED_REQUIREMENTS" ] || copy_tree "$DATA_ROOT/venv" "$BACKUP/venv"
 
     step "Stopping OpenEye"
     UNDO=restart

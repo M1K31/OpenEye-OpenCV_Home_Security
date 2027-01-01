@@ -196,6 +196,51 @@ def test_a_failed_migration_is_undone_although_the_server_answers(mac):
     mac.assert_data_is_kept()
 
 
+def test_a_half_restored_copy_is_not_started(mac):
+    mac.answers_when("false")
+    real_cp = shutil.which("cp")
+    _write(mac.bin / "cp", f"""#!/bin/sh
+case "$*" in *"{mac.database}") exit 1 ;; esac
+exec {real_cp} "$@"
+""", True)
+
+    result = mac.update("--no-pull", "--install", "--yes")
+
+    assert result.returncode != 0
+    assert "NOT running" in result.stderr
+    assert mac.launchctl_calls == ["stop", "start new", "stop"]
+    backup, = (mac.home / ".local/share/openeye-backups").iterdir()
+    assert (backup / "surveillance.db").is_file()
+
+
+def test_a_second_update_does_not_start_while_one_is_running(mac):
+    (mac.home / ".local/share/openeye-backups/.update-in-progress").mkdir(parents=True)
+
+    result = mac.update("--no-pull", "--install", "--yes")
+
+    assert result.returncode != 0
+    assert "Another update is running" in result.stderr
+    assert mac.launchctl_calls == []
+
+
+def test_optional_packages_that_are_not_installed_are_not_added(mac):
+    for name in ("requirements-face-recognition.txt", "requirements-ecosystem.txt"):
+        _write(mac.source / name, "changed")
+    python = mac.data / "venv/bin/python3"
+    _write(python, f"""#!/bin/sh
+case "$*" in
+  *find_spec*) exit 1 ;;
+  *"-m pip"*) echo "$*" >> "{mac.calls}"; exit 1 ;;
+esac
+exec "{sys.executable}" "$@"
+""", True)
+
+    result = mac.update("--no-pull", "--install", "--yes")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert mac.launchctl_calls == ["stop", "start new"]
+
+
 def test_without_an_answer_nothing_is_installed(mac):
     mac.update("--no-pull", "--install")
 

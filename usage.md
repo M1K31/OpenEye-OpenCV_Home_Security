@@ -24,7 +24,7 @@ Run:
 venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8200
 ```
 
-- **Update on a Mac** (installed as a service):
+- **Update on a Mac** (installed as a service), from the top folder of the checkout:
 
   ```bash
   ./scripts/update-mac.sh            # pull main and build; the running copy is not touched
