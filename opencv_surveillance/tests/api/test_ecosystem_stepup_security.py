@@ -22,7 +22,7 @@ def _request(headers=None):
 
 
 def _caller_for_token(db_session, token):
-    return asyncio.get_event_loop().run_until_complete(
+    return asyncio.run(
         eco._get_caller_identity(_request({"Authorization": f"Bearer {token}"}), db_session)
     )
 
@@ -92,7 +92,7 @@ def test_hmac_verification_failure_is_not_swallowed(monkeypatch, db_session):
     monkeypatch.setattr(mw, "authenticate_request", boom)
     headers = {tok.SIGNATURE_HEADER: "deadbeef", "Authorization": "Bearer eco-tok-x"}
     with pytest.raises(HTTPException) as exc:
-        asyncio.get_event_loop().run_until_complete(
+        asyncio.run(
             eco._get_caller_identity(_request(headers), db_session)
         )
     assert exc.value.status_code == 401
