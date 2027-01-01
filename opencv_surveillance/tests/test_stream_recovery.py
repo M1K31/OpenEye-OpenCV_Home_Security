@@ -137,5 +137,7 @@ def test_workers_for_an_absent_camera_are_started_less_and_less_often(watch, wor
     client = worker(frames=0)
     client.RESTART_BACKOFF_MIN = client._backoff = 0.05
     watch(client, source="0")
-    assert _wait_for(lambda: client.restart_count >= 3, 30)
-    assert client._backoff >= 0.05 * 2 ** 3
+    # Wait on the delay itself: the count goes up first, while the worker is still
+    # being replaced, so reading the delay right after it is a race.
+    assert _wait_for(lambda: client._backoff >= 0.05 * 2 ** 3, 30), "the delay never grew"
+    assert client.restart_count >= 3
