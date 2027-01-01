@@ -113,34 +113,17 @@ def _open_capture(source: str):
         factory = getattr(importlib.import_module(module_name), attr)
         return factory(source)
 
-    is_stream = isinstance(source, str) and str(source).startswith(
-        ("rtsp://", "rtsps://", "http://", "https://")
-    )
-    if is_stream:
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
-            "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;250000|stimeout;8000000"
-        )
-
     # Imported here so the parent process never imports cv2 on this module's
-    # account, and so the child imports it fresh.
-    import cv2
+    # account, and so the child imports it fresh. Through the shared helpers:
+    # this runs in the isolation subprocess, and a fix applied only to
+    # camera_manager would miss installs with OPENEYE_CAPTURE_ISOLATION=true.
+    from backend.core.capture_backend import open_local_device, open_stream
 
     try:
         device_index = int(source)
-        # Through the shared helper: this runs in the isolation subprocess, and
-        # a fix applied only to camera_manager would leave installs with
-        # OPENEYE_CAPTURE_ISOLATION=true still on MSMF — the kind of partial fix
-        # that looks complete.
-        from backend.core.capture_backend import open_local_device
-
-        return open_local_device(device_index)
     except (ValueError, TypeError):
-        cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG)
-        try:
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        except Exception:
-            pass
-        return cap
+        return open_stream(source)
+    return open_local_device(device_index)
 
 
 def _capture_worker(source: str, shm_name: str, meta_array, stop_event, target_fps: float):
@@ -383,6 +366,9 @@ class CaptureClient:
         frame = np.array(flat, dtype=np.uint8).reshape(meta.height, meta.width, meta.channels)
 
         self._last_seq = meta.seq
+        # Only a frame proves the camera is back. A new worker looks healthy
+        # while it is still trying to open an absent one.
+        self._backoff = self.RESTART_BACKOFF_MIN
         return True, frame
 
     # -- health ------------------------------------------------------------
@@ -430,7 +416,6 @@ class CaptureClient:
         the new child enumerates devices afresh.
         """
         if not self.needs_restart():
-            self._backoff = self.RESTART_BACKOFF_MIN
             return False
 
         now = time.time()

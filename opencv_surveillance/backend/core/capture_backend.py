@@ -23,14 +23,16 @@ back here anyway. On Linux the default V4L2 is already correct. Only Windows is
 steered.
 
 This applies to opening a device BY INDEX. A network stream opened by URL uses
-CAP_FFMPEG and is unaffected — a separate decision, made at those call sites.
+CAP_FFMPEG, through open_stream().
 """
 
+import os
 import sys
 
 import cv2
 
-__all__ = ["local_device_backend", "open_local_device", "backend_name"]
+__all__ = ["local_device_backend", "open_local_device", "backend_name",
+           "open_stream", "stream_read_timeout"]
 
 
 def local_device_backend() -> int:
@@ -55,3 +57,34 @@ def open_local_device(index: int) -> "cv2.VideoCapture":
     the kind that looks done and is not.
     """
     return cv2.VideoCapture(index, local_device_backend())
+
+
+def stream_read_timeout() -> float:
+    """Seconds without data after which a network stream counts as gone."""
+    return float(os.getenv("OPENEYE_STREAM_READ_TIMEOUT", "10"))
+
+
+def open_stream(source: str) -> "cv2.VideoCapture":
+    """
+    Open a network stream or device path through FFmpeg.
+
+    The time limits are OpenCV's own. FFmpeg's "stimeout" option, used here
+    before, was renamed in FFmpeg 5 and ignored from then on, which left
+    OpenCV's default of 30 seconds for every read from a silent camera.
+    """
+    limits = []
+    if str(source).startswith(("rtsp://", "rtsps://", "http://", "https://")):
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
+            "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;250000"
+        )
+        # An HLS playlist is silent for a whole segment at a time, often 10s.
+        if ".m3u8" not in source:
+            open_timeout = float(os.getenv("OPENEYE_STREAM_OPEN_TIMEOUT", "15"))
+            limits = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(open_timeout * 1000),
+                      cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(stream_read_timeout() * 1000)]
+    capture = cv2.VideoCapture(source, cv2.CAP_FFMPEG, limits)
+    try:
+        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
+    return capture
