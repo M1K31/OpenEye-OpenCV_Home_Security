@@ -42,6 +42,7 @@ def sent(monkeypatch, db_session):
 
     async def send_webhook(webhook_url, payload):
         payloads.append(payload)
+        await asyncio.sleep(0)  # the network, during which other alerts run
         return True, None
 
     @contextmanager
@@ -90,14 +91,27 @@ def test_face_data_stays_out_of_alerts(sent, detector, db_session):
     assert log.event_data["location"] == FACE["location"]
 
 
-def test_motion_without_a_face_is_sent(sent, detector):
+def test_only_the_hub_hears_that_motion_had_no_face(sent, detector, monkeypatch):
+    """People get the camera's own motion alert, which has the zones and the picture."""
+    hub = []
+
+    async def publish(client, event_type, data):
+        hub.append((event_type, data["camera_id"], data["faces_detected"]))
+
+    monkeypatch.setattr(alert_manager.AlertManager, "_get_ecosystem_client", lambda self: object())
+    monkeypatch.setattr(alert_manager, "publish_ecosystem_event", publish)
     _run_on_a_camera_thread(lambda: detector())
-    assert [p["event_type"] for p in sent] == ["motion_no_face"]
+    assert sent == []
+    assert hub == [("motion.no_face", "front", 0)]
 
 
 @pytest.mark.parametrize("camera_class", [camera_manager.MockCamera, camera_manager.RTSPCamera])
-def test_motion_is_sent_once_with_its_zones(sent, detector, camera_class):
-    """The face detector also reports the same motion; people get one message for it."""
+def test_each_person_gets_the_motion_once_with_its_zones(sent, detector, db_session, camera_class):
+    """The face detector reports the same motion while the first message is on its way."""
+    db_session.add(alert_models.AlertConfiguration(
+        user_id=2, email_enabled=False, webhook_enabled=True, webhook_url="https://example.com",
+        quiet_hours_enabled=False))
+    db_session.commit()
     camera = camera_class.__new__(camera_class)
     camera.camera_id = "front"
 
@@ -106,9 +120,8 @@ def test_motion_is_sent_once_with_its_zones(sent, detector, camera_class):
         detector()
 
     _run_on_a_camera_thread(motion)
-    assert [p["event_type"] for p in sent] == ["motion"]
-    assert sent[0]["data"]["triggered_zone_ids"] == [7]
-    assert sent[0]["data"]["snapshot_path"] == "snap.jpg"
+    assert [(p["event_type"], p["data"]["triggered_zone_ids"], p["data"]["snapshot_path"])
+            for p in sent] == [("motion", [7], "snap.jpg")] * 2
 
 
 def test_face_alerts_name_the_camera_that_saw_the_face():

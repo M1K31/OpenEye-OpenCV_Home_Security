@@ -208,38 +208,9 @@ class AlertManager:
         event_data: Optional[Dict[str, Any]] = None,
     ):
         """
-        Trigger alert when motion is detected but no face is visible.
-        Allows users to differentiate person-motion from animal/vehicle motion.
+        Tell the ecosystem hub that motion had no face in it. People are told
+        by trigger_motion_alert, which the camera raises for the same motion.
         """
-        with get_db_context() as db:
-            configs = (
-                db.query(alert_models.AlertConfiguration)
-                .filter(alert_models.AlertConfiguration.motion_alerts_enabled)
-                .all()
-            )
-
-            for config in configs:
-                # Shared with trigger_motion_alert: both report the same motion,
-                # under the same switch.
-                throttle_key = f"motion_{camera_id}"
-                if not self._should_send_alert(
-                    db, config, throttle_key, config.min_seconds_between_alerts
-                ):
-                    continue
-
-                if self._is_quiet_hours(config):
-                    continue
-
-                await self._send_notifications(
-                    db=db,
-                    config=config,
-                    event_type="motion_no_face",
-                    camera_id=camera_id,
-                    subject="Motion Detected (No Person)",
-                    message=f"Motion detected on camera {camera_id} — no face visible",
-                    event_data=event_data or {},
-                )
-
         eco = self._get_ecosystem_client()
         if eco and event_data:
             event = build_motion_event(
