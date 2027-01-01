@@ -6,6 +6,7 @@ Alert Manager - Coordinates alert triggering and notification sending
 """
 
 import logging
+import time
 from typing import Dict, Any, Optional
 from datetime import datetime
 from sqlalchemy import and_, or_
@@ -15,6 +16,7 @@ from backend.services.notification_service import get_notification_service
 from backend.database import alert_models
 from backend.database.session import SessionLocal
 from backend.database.utils import get_db_context
+from backend.core.notification_dispatch import run_from_thread
 from backend.core.ecosystem_events import (
     build_motion_event,
     build_face_event,
@@ -206,36 +208,9 @@ class AlertManager:
         event_data: Optional[Dict[str, Any]] = None,
     ):
         """
-        Trigger alert when motion is detected but no face is visible.
-        Allows users to differentiate person-motion from animal/vehicle motion.
+        Tell the ecosystem hub that motion had no face in it. People are told
+        by trigger_motion_alert, which the camera raises for the same motion.
         """
-        with get_db_context() as db:
-            configs = (
-                db.query(alert_models.AlertConfiguration)
-                .filter(alert_models.AlertConfiguration.motion_alerts_enabled)
-                .all()
-            )
-
-            for config in configs:
-                throttle_key = f"motion_no_face_{camera_id}"
-                if not self._should_send_alert(
-                    db, config, throttle_key, config.min_seconds_between_alerts
-                ):
-                    continue
-
-                if self._is_quiet_hours(config):
-                    continue
-
-                await self._send_notifications(
-                    db=db,
-                    config=config,
-                    event_type="motion_no_face",
-                    camera_id=camera_id,
-                    subject="Motion Detected (No Person)",
-                    message=f"Motion detected on camera {camera_id} — no face visible",
-                    event_data=event_data or {},
-                )
-
         eco = self._get_ecosystem_client()
         if eco and event_data:
             event = build_motion_event(
@@ -661,3 +636,25 @@ def get_alert_manager() -> AlertManager:
     if _alert_manager is None:
         _alert_manager = AlertManager()
     return _alert_manager
+
+
+# A camera reports the same motion or face several times a second. Each report
+# costs a database session and a message to the hub, so only one in this many
+# seconds is passed on. How often a person is told is their own setting.
+HANDOVER_SECONDS = 10
+_last_handed_over: Dict[Any, float] = {}
+
+
+def alert_from_camera(trigger: str, camera_id: str, about: str = "", **details) -> None:
+    """Raise an alert from a camera's thread, which must not wait for it.
+
+    trigger: the AlertManager method to call with camera_id and details.
+    about: whom the alert is about, so that one person does not hold back another.
+    """
+    key = (trigger, camera_id, about)
+    now = time.monotonic()
+    last = _last_handed_over.get(key)
+    if last is not None and now - last < HANDOVER_SECONDS:
+        return
+    if run_from_thread(getattr(get_alert_manager(), trigger)(camera_id=camera_id, **details)):
+        _last_handed_over[key] = now

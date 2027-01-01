@@ -48,8 +48,7 @@ from .capture_process import CaptureClient
 # is opt-in until it has the same.
 CAPTURE_ISOLATION = os.getenv("OPENEYE_CAPTURE_ISOLATION", "false").lower() == "true"
 
-import asyncio
-from backend.core.alert_manager import get_alert_manager
+from backend.core.alert_manager import alert_from_camera
 from backend.core.automation_engine import process_face_detection
 from backend.database.session import SessionLocal
 from backend.database.models import (
@@ -275,6 +274,7 @@ class Camera(ABC):
             requires_motion=settings.get("recognition_requires_motion", True),
             motion_sticky_seconds=float(
                 settings.get("recognition_motion_window_seconds", 30)),
+            camera_id=camera_id or "unknown",
         )
 
         # Store snapshots path for motion detection
@@ -702,6 +702,23 @@ class Camera(ABC):
         except Exception as e:
             print(f"Error creating motion event in database: {e}")
             return None
+
+    def _send_motion_alert(self, motion_areas: list, snapshot_path, triggered_zone_ids: list):
+        """Tell the alert system about motion, without holding up the camera."""
+        try:
+            alert_from_camera(
+                "trigger_motion_alert",
+                camera_id=self.camera_id or "unknown",
+                event_data={
+                    "timestamp": time.time(),
+                    "motion_areas": motion_areas,
+                    "motion_event_id": getattr(self, "current_motion_event_id", None),
+                    "snapshot_path": snapshot_path,
+                    "triggered_zone_ids": triggered_zone_ids,
+                },
+            )
+        except Exception as e:
+            logger.error(f"Error triggering motion alert: {e}")
 
     def _update_motion_event_faces(self, motion_event_id: int, face_count: int):
         """
@@ -1195,29 +1212,7 @@ class MockCamera(Camera):
                 processed_frame, motion_areas, snapshot_path, triggered_zone_ids
             )
 
-            try:
-                alert_manager = get_alert_manager()
-                camera_id = self.camera_id or "mock_cam"
-                try:
-                    loop = asyncio.get_event_loop()
-                    if loop.is_running():
-                        asyncio.run_coroutine_threadsafe(
-                            alert_manager.trigger_motion_alert(
-                                camera_id=camera_id,
-                                event_data={
-                                    "timestamp": time.time(),
-                                    "motion_areas": motion_areas,
-                                    "motion_event_id": self.current_motion_event_id,
-                                    "snapshot_path": snapshot_path,
-                                },
-                            ),
-                            loop,
-                        )
-                except RuntimeError:
-                    # No event loop running, skip alert
-                    pass
-            except Exception as e:
-                print(f"Error triggering motion alert: {e}")
+            self._send_motion_alert(motion_areas, snapshot_path, triggered_zone_ids)
         else:
             # Clear motion event when no motion detected
             self.current_motion_event_id = None
@@ -2071,29 +2066,7 @@ class RTSPCamera(Camera):
                 processed_frame, motion_areas, snapshot_path, triggered_zone_ids
             )
 
-            try:
-                alert_manager = get_alert_manager()
-                camera_id = self.camera_id or "rtsp_cam"
-                try:
-                    loop = asyncio.get_event_loop()
-                    if loop.is_running():
-                        asyncio.run_coroutine_threadsafe(
-                            alert_manager.trigger_motion_alert(
-                                camera_id=camera_id,
-                                event_data={
-                                    "timestamp": time.time(),
-                                    "motion_areas": motion_areas,
-                                    "motion_event_id": self.current_motion_event_id,
-                                    "snapshot_path": snapshot_path,
-                                },
-                            ),
-                            loop,
-                        )
-                except RuntimeError:
-                    # No event loop running, skip alert
-                    pass
-            except Exception as e:
-                print(f"Error triggering motion alert: {e}")
+            self._send_motion_alert(motion_areas, snapshot_path, triggered_zone_ids)
         else:
             # Clear motion event when no motion detected
             self.current_motion_event_id = None

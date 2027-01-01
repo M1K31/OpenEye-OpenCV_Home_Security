@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/settings`, `/recordings`, `/reset-password` and mistyped addresses opened an empty page. Known ones redirect and the rest show Page Not Found. "View Recordings" on an event works again.
 - The header said "All Systems Nominal" whatever the state. It now reports the server's health check.
 - Automation rules could not be listed, saved, edited or switched on and off: every answer was a server error. Rules saved before this fix appear again, possibly as duplicates from repeated attempts.
+- No email was ever sent: every attempt ended in "already connected". Port 465 now works too, and the password is only sent over an encrypted connection.
+- Motion and face alerts were never sent: the error was ignored on the camera's thread. **If you left these switched on in Alert Settings, you will start receiving them.** Motion with no face in it sends one message, not a second one marked "No Person".
 - The automation "Alert" action always failed. It now goes to everyone who has a channel in Alert Settings, outside their quiet hours, and is listed in the notification log.
 - Automation hours and weekdays were compared with UTC instead of local time. In Docker, set `TZ` to your time zone.
 - Recording alerts were never sent: they failed on a function that no longer existed.

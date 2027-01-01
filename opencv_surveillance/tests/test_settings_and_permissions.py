@@ -165,7 +165,6 @@ def test_saved_overlay_reaches_a_running_camera(monkeypatch):
 
 @pytest.mark.parametrize("trigger,arguments", [
     ("trigger_motion_alert", ("cam",)),
-    ("trigger_motion_without_face_alert", ("cam",)),
     ("trigger_face_recognition_alert", ("cam", "Ann", 0.9, True)),
     ("trigger_recording_alert", ("cam", True)),
     ("trigger_object_detection_alert", ("cam", "vehicle", "car")),

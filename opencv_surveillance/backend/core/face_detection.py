@@ -12,11 +12,15 @@ from datetime import datetime
 from pathlib import Path
 from backend.core.face_recognition import get_face_manager
 from backend.core.paths import paths
-import asyncio
-from backend.core.alert_manager import get_alert_manager
+from backend.core.alert_manager import alert_from_camera
 
 
 logger = logging.getLogger(__name__)
+
+# What an alert may say about a face. Alerts are logged and sent to webhooks, so
+# biometric data such as the encoding must stay out: add a field here only if it
+# is safe to share.
+ALERT_FACE_FIELDS = ("name", "confidence", "location", "timestamp", "motion_detected", "event_type")
 
 
 class FaceDetector:
@@ -39,7 +43,8 @@ class FaceDetector:
         min_face_size: int = 20,
         detection_cooldown: float = 2.0,
         requires_motion: bool = True,
-        motion_sticky_seconds: float = 30.0
+        motion_sticky_seconds: float = 30.0,
+        camera_id: str = "unknown",
     ):
         """
         Initialize face detector
@@ -57,7 +62,9 @@ class FaceDetector:
                 - 2: Slowest, finds smaller faces
             min_face_size: Minimum face size in pixels to detect (default: 20)
             detection_cooldown: Seconds between detections (default: 2.0)
+            camera_id: The camera whose frames these are, named in its alerts
         """
+        self.camera_id = camera_id
         self.enabled = enabled
         self.faces_dir = faces_dir or paths.faces_dir
 
@@ -204,27 +211,17 @@ class FaceDetector:
                     face["event_type"] = "face_detected"
                     self.detections_buffer.append(face)
 
-                    # Trigger face recognition alert
                     try:
-                        alert_manager = get_alert_manager()
-                        camera_id = getattr(self, "camera_id", "unknown")
-                        is_known = face["name"] != "Unknown"
-
-                        try:
-                            loop = asyncio.get_event_loop()
-                            if loop.is_running():
-                                asyncio.run_coroutine_threadsafe(
-                                    alert_manager.trigger_face_recognition_alert(
-                                        camera_id=camera_id,
-                                        person_name=face["name"],
-                                        confidence=face["confidence"],
-                                        is_known=is_known,
-                                        event_data=face,
-                                    ),
-                                    loop,
-                                )
-                        except RuntimeError:
-                            pass
+                        alert_from_camera(
+                            "trigger_face_recognition_alert",
+                            camera_id=self.camera_id,
+                            about=face["name"],
+                            person_name=face["name"],
+                            confidence=face["confidence"],
+                            is_known=face["name"] != "Unknown",
+                            event_data={key: face[key] for key in ALERT_FACE_FIELDS
+                                        if key in face},
+                        )
                     except Exception as e:
                         logger.error(f"Error triggering face alert: {e}")
 
@@ -247,20 +244,11 @@ class FaceDetector:
                 self.detections_buffer.append(motion_event)
 
                 try:
-                    alert_manager = get_alert_manager()
-                    camera_id = getattr(self, "camera_id", "unknown")
-                    try:
-                        loop = asyncio.get_event_loop()
-                        if loop.is_running():
-                            asyncio.run_coroutine_threadsafe(
-                                alert_manager.trigger_motion_without_face_alert(
-                                    camera_id=camera_id,
-                                    event_data=motion_event,
-                                ),
-                                loop,
-                            )
-                    except RuntimeError:
-                        pass
+                    alert_from_camera(
+                        "trigger_motion_without_face_alert",
+                        camera_id=self.camera_id,
+                        event_data=motion_event,
+                    )
                 except Exception as e:
                     logger.error(f"Error triggering motion-only alert: {e}")
 
