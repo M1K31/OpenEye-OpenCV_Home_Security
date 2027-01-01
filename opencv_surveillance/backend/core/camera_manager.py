@@ -18,7 +18,7 @@ from typing import Optional, Dict, Any, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from backend.core.timeutil import utcnow
-from backend.core.capture_backend import open_local_device
+from backend.core.capture_backend import open_local_device, open_stream, stream_read_timeout
 from .motion_detector import MotionDetector
 from .image_processor import ImageProcessor
 from .paths import paths  # single source of truth for snapshot/recording dirs
@@ -1347,6 +1347,7 @@ class RTSPCamera(Camera):
         self._last_failure_log = 0.0
         self._reconnect_attempts = 0
         self._was_connected = False
+        self._last_good_read = time.monotonic()
 
         # Set once the capture is judged unusable. While set, get_frame() returns
         # immediately and NEVER calls read(). Only _reopen_capture() clears it,
@@ -1549,6 +1550,17 @@ class RTSPCamera(Camera):
         self._failure_since = None
         self._reconnect_attempts = 0
         self._was_connected = True
+        self._last_good_read = time.monotonic()
+
+    def _stream_timed_out(self) -> bool:
+        """
+        True when a network stream has been silent for the whole read timeout.
+
+        Each read of a silent stream takes that long to fail, so waiting for
+        RECONNECT_AFTER_FAILURES of them would take minutes.
+        """
+        return (self._is_stream_source()
+                and time.monotonic() - self._last_good_read >= stream_read_timeout(self.source))
 
     def _maybe_reopen_dead_capture(self) -> bool:
         """
@@ -1622,21 +1634,13 @@ class RTSPCamera(Camera):
                 else:
                     capture = open_local_device(device_index)
             except (ValueError, TypeError):
-                if isinstance(self.source, str) and str(self.source).startswith(("rtsp://", "rtsps://", "http://", "https://")):
-                    os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
-                        "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;250000|stimeout;8000000"
-                    )
                 if CAPTURE_ISOLATION:
                     capture = CaptureClient(
                         source=self.source, camera_id=self.camera_id or "camera",
                         target_fps=self.video_processor.settings.fps_target or 15)
                     capture.start()
                 else:
-                    capture = cv2.VideoCapture(self.source, cv2.CAP_FFMPEG)
-                    try:
-                        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    except Exception:
-                        pass
+                    capture = open_stream(self.source)
         except Exception as e:
             logger.warning("Reopen of %s raised %s", self._describe_self(), e)
             return False
@@ -1685,6 +1689,7 @@ class RTSPCamera(Camera):
         self._capture_dead.clear()
         self._consecutive_failures = 0
         self._failure_since = None
+        self._last_good_read = time.monotonic()
         logger.info("Camera %s: reopened capture delivered a frame; camera is live",
                     self._describe_self())
         return True
@@ -1717,6 +1722,13 @@ class RTSPCamera(Camera):
                     self._stop_background.wait(0.5)
                     continue
 
+                # With isolation on, a worker that died or went quiet is replaced
+                # here. The client decides when that is warranted, judging by
+                # whether frames are arriving. It also reports itself as not
+                # opened, so this has to come before the guard below.
+                if self.is_running and isinstance(self.capture, CaptureClient):
+                    self.capture.restart_if_needed()
+
                 if not self.is_running or not self.capture or not self.capture.isOpened():
                     time.sleep(0.5)
                     continue
@@ -1725,21 +1737,6 @@ class RTSPCamera(Camera):
                 frame, motion_detected = self.get_frame()
 
                 if frame is None:
-                    # Isolated capture is checked FIRST, ahead of the
-                    # failure-count shortcut below.
-                    #
-                    # With isolation on, an empty read is not counted as a
-                    # failure (the worker may simply have nothing new yet), so
-                    # _consecutive_failures stays 0 — and the early `continue`
-                    # below then meant a worker that had DIED was never noticed.
-                    # The client tracks its own health, so ask it directly.
-                    if CAPTURE_ISOLATION and isinstance(self.capture, CaptureClient):
-                        if self.capture.restart_if_needed():
-                            self._capture_dead.clear()
-                            self._consecutive_failures = 0
-                            self._failure_since = None
-                            continue
-
                     # A None frame is not always a failure — the FPS limiter
                     # returns one too — so only react once reads are genuinely
                     # failing, which _note_frame_failure has counted.
@@ -1748,18 +1745,7 @@ class RTSPCamera(Camera):
                         time.sleep(0.1)
                         continue
 
-                    # With isolation on, a dead or wedged worker is replaced
-                    # here. The client decides when that is warranted, judging
-                    # liveness by whether frames are arriving rather than by
-                    # whether the process exists.
-                    if CAPTURE_ISOLATION and isinstance(self.capture, CaptureClient):
-                        if self.capture.restart_if_needed():
-                            self._capture_dead.clear()
-                            self._consecutive_failures = 0
-                            self._failure_since = None
-                            continue
-
-                    if fails % self.RECONNECT_AFTER_FAILURES == 0:
+                    if fails % self.RECONNECT_AFTER_FAILURES == 0 or self._stream_timed_out():
                         self._reconnect_attempts += 1
                         logger.info(
                             "Camera %s: attempting reconnect #%s after %s failed reads",
@@ -1770,7 +1756,11 @@ class RTSPCamera(Camera):
                             # and still deliver nothing.
                             logger.info("Camera %s: capture reopened, awaiting frames",
                                         self._describe_self())
-                            continue
+                        else:
+                            # The old capture is gone and there is no new one.
+                            # Only a capture marked dead is retried on a clock.
+                            self._mark_capture_dead("reconnect failed")
+                        continue
 
                     # Back off as failures persist instead of hammering a dead
                     # device ten times a second. Doubling from the base interval up
@@ -1844,21 +1834,13 @@ class RTSPCamera(Camera):
                     attempt,
                     max_attempts,
                 )
-                if isinstance(self.source, str) and str(self.source).startswith(("rtsp://", "rtsps://", "http://", "https://")):
-                    os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
-                        "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;250000|stimeout;8000000"
-                    )
                 if CAPTURE_ISOLATION:
                     self.capture = CaptureClient(
                         source=self.source, camera_id=self.camera_id or "camera",
                         target_fps=self.video_processor.settings.fps_target or 15)
                     self.capture.start()
                 else:
-                    self.capture = cv2.VideoCapture(self.source, cv2.CAP_FFMPEG)
-                    try:
-                        self.capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    except Exception:
-                        pass
+                    self.capture = open_stream(self.source)
 
             if self.capture is not None and self.capture.isOpened():
                 break
@@ -1887,6 +1869,7 @@ class RTSPCamera(Camera):
             self.is_running = False
             return
         self.is_running = True
+        self._last_good_read = time.monotonic()
 
         # Ask the device to capture at the configured fps so the hardware target
         # actually matches the setting (previously fps_target only labelled the

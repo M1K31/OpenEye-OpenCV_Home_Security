@@ -113,34 +113,17 @@ def _open_capture(source: str):
         factory = getattr(importlib.import_module(module_name), attr)
         return factory(source)
 
-    is_stream = isinstance(source, str) and str(source).startswith(
-        ("rtsp://", "rtsps://", "http://", "https://")
-    )
-    if is_stream:
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
-            "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|max_delay;250000|stimeout;8000000"
-        )
-
     # Imported here so the parent process never imports cv2 on this module's
-    # account, and so the child imports it fresh.
-    import cv2
+    # account, and so the child imports it fresh. Through the shared helpers:
+    # this runs in the isolation subprocess, and a fix applied only to
+    # camera_manager would miss installs with OPENEYE_CAPTURE_ISOLATION=true.
+    from backend.core.capture_backend import open_local_device, open_stream
 
     try:
         device_index = int(source)
-        # Through the shared helper: this runs in the isolation subprocess, and
-        # a fix applied only to camera_manager would leave installs with
-        # OPENEYE_CAPTURE_ISOLATION=true still on MSMF — the kind of partial fix
-        # that looks complete.
-        from backend.core.capture_backend import open_local_device
-
-        return open_local_device(device_index)
     except (ValueError, TypeError):
-        cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG)
-        try:
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        except Exception:
-            pass
-        return cap
+        return open_stream(source)
+    return open_local_device(device_index)
 
 
 def _capture_worker(source: str, shm_name: str, meta_array, stop_event, target_fps: float):
@@ -287,6 +270,15 @@ class CaptureClient:
         self._backoff = self.RESTART_BACKOFF_MIN
         self._started_at = 0.0
 
+        # A network stream has its own time limits for opening and for silence.
+        # Replacing the worker sooner would cut off a stream still within them.
+        self._open_limit = self._read_limit = 0.0
+        from backend.core.capture_backend import (
+            is_network_stream, stream_open_timeout, stream_read_timeout)
+        if is_network_stream(source):
+            self._open_limit = stream_open_timeout(source)
+            self._read_limit = stream_read_timeout(source)
+
     # -- lifecycle ---------------------------------------------------------
 
     def start(self) -> bool:
@@ -383,6 +375,9 @@ class CaptureClient:
         frame = np.array(flat, dtype=np.uint8).reshape(meta.height, meta.width, meta.channels)
 
         self._last_seq = meta.seq
+        # Only a frame proves the camera is back. A new worker looks healthy
+        # while it is still trying to open an absent one.
+        self._backoff = self.RESTART_BACKOFF_MIN
         return True, frame
 
     # -- health ------------------------------------------------------------
@@ -410,6 +405,7 @@ class CaptureClient:
         """
         if not self.is_alive():
             return True
+        silence_allowed = max(self.STALL_TIMEOUT, self._read_limit)
         age = self.seconds_since_frame()
         if age is None:
             # Never produced anything. Allow the stall window from spawn for the
@@ -419,8 +415,8 @@ class CaptureClient:
             # nothing ever retrying it.
             if not self._started_at:
                 return False
-            return (time.time() - self._started_at) > self.STALL_TIMEOUT
-        return age > self.STALL_TIMEOUT
+            return (time.time() - self._started_at) > self._open_limit + silence_allowed
+        return age > silence_allowed
 
     def restart_if_needed(self) -> bool:
         """
@@ -430,7 +426,6 @@ class CaptureClient:
         the new child enumerates devices afresh.
         """
         if not self.needs_restart():
-            self._backoff = self.RESTART_BACKOFF_MIN
             return False
 
         now = time.time()
