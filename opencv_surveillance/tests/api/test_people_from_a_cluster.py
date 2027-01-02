@@ -29,6 +29,7 @@ def recogniser(monkeypatch, tmp_path):
     monkeypatch.setattr(manager, "encodings_file", str(tmp_path / "encodings.pkl"))
     monkeypatch.setattr(manager, "known_face_encodings", [])
     monkeypatch.setattr(manager, "known_face_names", [])
+    monkeypatch.setattr(manager, "trained_photos", {})
     return manager
 
 

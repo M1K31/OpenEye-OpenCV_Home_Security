@@ -5,6 +5,10 @@ import apiClient from '../api/apiClient';
 import { logger } from '../utils/logger';
 import { describeApiError } from '../utils/apiError';
 
+// Training on many photos takes minutes. The usual limit reported a failure
+// while the server was still working.
+const LONG_RUNNING = { timeout: 0 };
+
 /**
  * ScheduledTasksPage - Manage scheduled system tasks
  *
@@ -65,7 +69,7 @@ const ScheduledTasksPage = ({ embedded = false }) => {
     setMessage({ type: '', text: '' });
 
     try {
-      const response = await apiClient.post(`/scheduled-tasks/tasks/${taskType}/run`);
+      const response = await apiClient.post(`/scheduled-tasks/tasks/${taskType}/run`, null, LONG_RUNNING);
       setMessage({
         type: 'success',
         text: `Task completed: ${JSON.stringify(response.data.result)}`
@@ -87,10 +91,10 @@ const ScheduledTasksPage = ({ embedded = false }) => {
     setMessage({ type: '', text: '' });
 
     try {
-      const response = await apiClient.post('/scheduled-tasks/train-and-search');
+      const response = await apiClient.post('/scheduled-tasks/train-and-search', null, LONG_RUNNING);
       setMessage({
         type: 'success',
-        text: `Model trained and retroactive search completed`
+        text: response.data.message
       });
       loadData();
     } catch (error) {

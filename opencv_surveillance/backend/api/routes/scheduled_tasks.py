@@ -110,6 +110,7 @@ async def update_scheduled_task(
 
     if not success:
         raise HTTPException(status_code=400, detail="Failed to update task")
+    await manager.save_settings()
 
     return {"message": "Task updated successfully", "task": manager.get_task(task_type_enum)}
 
@@ -127,8 +128,7 @@ async def trigger_scheduled_task(
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Invalid task type: {task_type}")
 
-    manager = get_scheduled_tasks_manager()
-    result = await manager.trigger_task(task_type_enum)
+    result = await _run_now(task_type_enum)
 
     return {
         "message": f"Task {task_type} executed",
@@ -244,23 +244,45 @@ async def train_and_retroactive_search(
     current_user: User = Depends(get_current_active_user)
 ):
     """
-    Train the face recognition model with any new faces and then
-    run retroactive search to update past events
+    Train the face recognition model on photos added or removed since it was
+    last trained, then run retroactive search to update past events
 
     This is the recommended way to update identifications after:
     - Adding new person folders with face images
     - Identifying clusters of unknown faces
     - Importing face data
     """
-    manager = get_scheduled_tasks_manager()
+    result = await _run_now(TaskType.MODEL_RETRAIN)
 
-    # Run model retraining with retroactive search enabled
-    result = await manager.trigger_task(TaskType.MODEL_RETRAIN)
+    return {"message": _describe_training(result), "result": result}
 
-    return {
-        "message": "Model trained and retroactive search completed",
-        "result": result
-    }
+
+async def _run_now(task_type: TaskType) -> Dict[str, Any]:
+    result = await get_scheduled_tasks_manager().trigger_task(task_type)
+    if "error" in result:
+        raise HTTPException(status_code=500, detail=result["error"])
+    return result
+
+
+def _describe_training(result: Dict[str, Any]) -> str:
+    def photos(count: int) -> str:
+        return f"{count} photo{'' if count == 1 else 's'}"
+
+    people = ", ".join(result["people_trained"])
+    learned, failed = result["photos_learned"], result["photos_failed"]
+    if learned:
+        said = [f"Learned {photos(learned).replace(' ', ' new ', 1)} of {people}."]
+    elif people:
+        said = [f"Updated {people} after photos were removed."]
+    else:
+        said = ["No new photos to learn from."]
+    if failed:
+        said.append(f"{photos(failed)} could not be used.")
+    if result["retroactive_search_done"]:
+        named = result["events_updated"]
+        said.append(f"Named {named} past face{'' if named == 1 else 's'}." if named
+                    else "No past faces matched.")
+    return " ".join(said)
 
 
 @router.get("/statistics")
@@ -286,7 +308,7 @@ async def list_task_types(
             {
                 "type": TaskType.MODEL_RETRAIN.value,
                 "name": "Model Retraining",
-                "description": "Retrain face recognition model with new face images"
+                "description": "Learn from face photos added or removed since the last run, then look for those people in past events"
             },
             {
                 "type": TaskType.RETROACTIVE_SEARCH.value,

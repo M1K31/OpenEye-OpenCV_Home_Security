@@ -142,6 +142,8 @@ class FaceRecognitionManager:
             self.encodings_file = str(self.faces_folder / encodings_file)
         self.known_face_encodings = []
         self.known_face_names = []
+        # Every photo training has looked at: {person: {path in their folder: size}}
+        self.trained_photos: Dict[str, Dict[str, int]] = {}
         self.face_locations = []
         self.face_names = []
         self.detection_method = "hog"  # 'hog' for CPU, 'cnn' for GPU
@@ -209,6 +211,7 @@ class FaceRecognitionManager:
 
             self.known_face_encodings = []
             self.known_face_names = []
+            self.trained_photos = {}
 
             if not self.faces_folder.exists():
                 logger.warning(f"Faces folder not found: {self.faces_folder}")
@@ -236,11 +239,10 @@ class FaceRecognitionManager:
                 # split. Training reads all of them — the split governs what may
                 # be DELETED, not what counts. A person's face is their face
                 # however the picture arrived.
-                from backend.core.gallery import iter_images
+                photos = self._photos_on_disk(person_name)
+                unreadable = set()
 
-                for image_file_path in iter_images(person_name):
-                    image_path = image_file_path
-
+                for image_path in photos:
                     try:
                         # Load image and get face encodings
                         image = _face_recognition.load_image_file(image_path)
@@ -268,7 +270,10 @@ class FaceRecognitionManager:
                             logger.warning(f"No face found in: {image_path}")
 
                     except Exception as e:
+                        unreadable.add(image_path)
                         logger.error(f"Error processing {image_path}: {e}")
+
+                self._remember_photos(person_name, photos, unreadable)
 
                 # Cap this person before moving to the next.
                 #
@@ -366,11 +371,9 @@ class FaceRecognitionManager:
             photos_processed = 0
             photos_failed = 0
 
-            from backend.core.gallery import iter_images
-            for image_file_path in iter_images(person_name):
-                if not image_file_path.name.lower().endswith((".jpg", ".jpeg", ".png")):
-                    continue
-
+            photos = self._photos_on_disk(person_name)
+            unreadable = set()
+            for image_file_path in photos:
                 photos_processed += 1
 
                 try:
@@ -400,7 +403,11 @@ class FaceRecognitionManager:
 
                 except Exception as e:
                     photos_failed += 1
+                    unreadable.add(image_file_path)
                     logger.error(f"Error processing {image_file_path}: {e}")
+
+            self.trained_photos.pop(person_name, None)
+            self._remember_photos(person_name, photos, unreadable)
 
             # Hold the gallery to its cap.
             #
@@ -459,6 +466,13 @@ class FaceRecognitionManager:
             for i in indices:
                 self.known_face_names[i] = new_name
 
+            photos = self.trained_photos.pop(old_name, None)
+            if photos is not None:
+                # Joining somebody who already has photos: theirs are not known
+                # to be complete, so leave that person to be trained again.
+                if self.trained_photos.pop(new_name, None) is None:
+                    self.trained_photos[new_name] = photos
+
             if indices:
                 self.save_encodings()
                 self.statistics["total_people"] = len(set(self.known_face_names))
@@ -466,6 +480,76 @@ class FaceRecognitionManager:
                             len(indices), old_name, new_name)
 
         return {"encodings_renamed": len(indices)}
+
+    def train_changed_people(self, people: Optional[List[str]] = None) -> Dict:
+        """
+        Learn from every photo that training has not looked at yet.
+
+        Only added photos are encoded. Somebody who lost a photo, or had one
+        replaced, is trained again from all of theirs, because an encoding does
+        not say which photo it came from. Nobody else costs more than listing
+        their folder, so this can run on a schedule.
+
+        Recognition pauses while one person is trained, not for the whole run.
+
+        Args:
+            people: Only these people; everybody with a folder if None
+        """
+        if not FACE_RECOGNITION_AVAILABLE:
+            raise RuntimeError("Face recognition is not installed, so nothing can be trained")
+
+        if people is None:
+            people = sorted(p.name for p in self.faces_folder.iterdir()
+                            if p.is_dir() and not p.name.startswith("."))
+
+        result = {"people_trained": [], "photos_learned": 0, "photos_failed": 0}
+        for person in people:
+            photos = self._photos_on_disk(person)
+            if not photos:
+                # Deleting a person removes their encodings. Photos that are
+                # merely gone are more likely a fault than a request.
+                continue
+            before = self.trained_photos.get(person)
+            new = [path for path, (key, size) in photos.items()
+                   if (before or {}).get(key) != size]
+            kept = {key for key, _ in photos.values()}
+            if before is not None and not new and before.keys() <= kept:
+                continue
+
+            replaced = before and any(photos[path][0] in before for path in new)
+            if before is None or replaced or not before.keys() <= kept:
+                trained = self.train_person(person)
+            else:
+                trained = self.train_from_cluster_export(person, [str(p) for p in new])
+            if not trained["success"]:
+                raise RuntimeError(f"Could not train {person}: {trained['message']}")
+
+            failed = trained["photos_failed"]
+            result["photos_failed"] += failed
+            if trained["encodings_added"] or trained["encodings_skipped_redundant"]:
+                result["people_trained"].append(person)
+                result["photos_learned"] += max(len(new) - failed, 0)
+        return result
+
+    @staticmethod
+    def _photos_on_disk(person_name: str) -> Dict[Path, Tuple[str, int]]:
+        """A person's photos, each with its path in their folder and its size."""
+        from backend.core.gallery import iter_images, person_dir
+
+        root = person_dir(person_name)
+        photos = {}
+        for path in iter_images(person_name):
+            try:
+                photos[path] = (path.relative_to(root).as_posix(), path.stat().st_size)
+            except FileNotFoundError:
+                continue  # removed since the folder was listed
+        return photos
+
+    def _remember_photos(self, person_name: str, photos: Dict[Path, Tuple[str, int]],
+                         unreadable: set) -> None:
+        """Note the photos just trained on. An unreadable one is tried again next time."""
+        seen = self.trained_photos.setdefault(person_name, {})
+        seen.update(photo for path, photo in photos.items() if path not in unreadable)
 
     def _indices_for(self, person_name: str) -> list:
         return [i for i, n in enumerate(self.known_face_names) if n == person_name]
@@ -564,6 +648,10 @@ class FaceRecognitionManager:
             encodings_added = 0
             photos_failed = 0
             encodings_skipped = 0
+            wanted = {Path(p) for p in new_photo_paths}
+            photos = {path: photo for path, photo in self._photos_on_disk(person_name).items()
+                      if path in wanted}
+            unreadable = set()
 
             for photo_path in new_photo_paths:
                 try:
@@ -583,7 +671,10 @@ class FaceRecognitionManager:
                         logger.warning(f"No face in cluster export: {photo_path}")
                 except Exception as e:
                     photos_failed += 1
+                    unreadable.add(Path(photo_path))
                     logger.error(f"Error encoding cluster photo {photo_path}: {e}")
+
+            self._remember_photos(person_name, photos, unreadable)
 
             encodings_evicted = self._evict_to_cap(person_name)
 
@@ -635,7 +726,7 @@ class FaceRecognitionManager:
                 self._write_encodings(
                     [np.asarray(enc, dtype=np.float64).tolist()
                      for enc in self.known_face_encodings],
-                    list(self.known_face_names))
+                    list(self.known_face_names), self.trained_photos)
         except Exception as e:
             logger.error(f"Error saving encodings: {e}")
 
@@ -652,15 +743,18 @@ class FaceRecognitionManager:
                 if saved is None and os.path.exists(self._encodings_json_path()):
                     return  # unreadable, which is logged; do not replace it
                 saved = saved or {}
-                self._write_encodings(saved.get("encodings", []), saved.get("names", []))
+                self._write_encodings(saved.get("encodings", []), saved.get("names", []),
+                                      saved.get("trained_photos", {}))
         except Exception as e:
             logger.error(f"Error saving face recognition settings: {e}")
 
-    def _write_encodings(self, encodings: List[List[float]], names: List[str]):
+    def _write_encodings(self, encodings: List[List[float]], names: List[str],
+                         trained_photos: Dict[str, Dict[str, int]]):
         data = {
             "version": 2,
             "encodings": encodings,
             "names": names,
+            "trained_photos": trained_photos,
             "threshold": self.recognition_threshold,
             "method": self.detection_method,
         }
@@ -732,6 +826,7 @@ class FaceRecognitionManager:
                     np.asarray(enc, dtype=np.float64) for enc in data.get("encodings", [])
                 ]
                 self.known_face_names = data.get("names", [])
+                self.trained_photos = data.get("trained_photos", {})
                 self.recognition_threshold = data.get("threshold", 0.6)
                 self.detection_method = data.get("method", "hog")
 
@@ -1013,6 +1108,7 @@ class FaceRecognitionManager:
                 for i in sorted(indices_to_remove, reverse=True):
                     del self.known_face_encodings[i]
                     del self.known_face_names[i]
+                self.trained_photos.pop(person_name, None)
 
                 # Update statistics
                 self.statistics["total_people"] = len(set(self.known_face_names))
