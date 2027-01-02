@@ -471,15 +471,17 @@ class FaceRecognitionManager:
         """
         with _face_recognition_lock:
             indices = [i for i, n in enumerate(self.known_face_names) if n == old_name]
+            joining = new_name in self.trained_photos or new_name in self.known_face_names
             for i in indices:
                 self.known_face_names[i] = new_name
 
             photos = self.trained_photos.pop(old_name, None)
-            if photos is not None:
-                # Joining somebody who already has photos: theirs are not known
-                # to be complete, so leave that person to be trained again.
-                if self.trained_photos.pop(new_name, None) is None:
-                    self.trained_photos[new_name] = photos
+            if joining:
+                # Either one's record may be missing or incomplete, so leave the
+                # person they now share to be trained again from all the photos.
+                self.trained_photos.pop(new_name, None)
+            elif photos is not None:
+                self.trained_photos[new_name] = photos
 
             if indices:
                 self.save_encodings()
@@ -657,6 +659,7 @@ class FaceRecognitionManager:
         appends them to existing encodings.  O(new_photos) not O(all_photos).
         """
         global _training_in_progress
+        from backend.core.gallery import person_dir
 
         if not FACE_RECOGNITION_AVAILABLE:
             return {"success": False, "message": "face_recognition not available"}
@@ -682,6 +685,7 @@ class FaceRecognitionManager:
             encodings_added = 0
             photos_failed = 0
             encodings_skipped = 0
+            root = person_dir(person_name)
             wanted = {Path(p) for p in new_photo_paths}
             photos = {path: photo for path, photo in self._photos_on_disk(person_name).items()
                       if path in wanted}
@@ -747,7 +751,8 @@ class FaceRecognitionManager:
                 "person_name": person_name,
                 "encodings_added": encodings_added,
                 "photos_failed": photos_failed,
-                "failed_photos": [photos[path][0] for path in failed if path in photos],
+                "failed_photos": [path.relative_to(root).as_posix() for path in failed
+                                  if path.is_relative_to(root)],
                 "training_time": training_time,
             }
             logger.info(f"Cluster training complete: {result}")

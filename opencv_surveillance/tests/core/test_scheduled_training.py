@@ -230,6 +230,38 @@ def test_a_person_renamed_onto_another_is_trained_again(faces, encoded):
     assert faces.saved_faces()[1] == ["Anna", "Anna"]
 
 
+@pytest.mark.parametrize("unrecorded", ["Ana", "Anna"])
+def test_joining_people_forgets_photos_deleted_before_updating(faces, unrecorded):
+    photo("Ana", "1.jpg", 0)
+    gone = photo(unrecorded, "gone.jpg", 9)
+    photo("Anna", "2.jpg", 1)
+    retrain()
+    gone.unlink()
+    del faces.trained_photos[unrecorded]
+    for path in (person_dir("Ana") / "uploaded").iterdir():
+        path.rename(person_dir("Anna") / "uploaded" / f"Ana-{path.name}")
+    faces.rename_person("Ana", "Anna")
+    retrain()
+    assert sorted(e[0] for e in faces.saved_faces()[0]) == [0, 1]
+    assert set(faces.saved_faces()[1]) == {"Anna"}
+
+
+def test_a_photo_removed_while_training_is_not_counted_as_learned(faces, monkeypatch):
+    photo("Ana", "1.jpg", 0)
+    retrain()
+    photo("Ana", "2.jpg", 1)
+    going = photo("Ana", "3.jpg", 2)
+    real = faces.train_from_cluster_export
+
+    def train(*args):
+        going.unlink()
+        return real(*args)
+
+    monkeypatch.setattr(faces, "train_from_cluster_export", train)
+    result = retrain()
+    assert (result["photos_learned"], result["photos_failed"]) == (1, 1)
+
+
 def test_one_person_who_cannot_be_trained_does_not_stop_the_others(faces, monkeypatch):
     photo("Ana", "1.jpg", 0)
     photo("Ben", "1.jpg", 5)
