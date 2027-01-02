@@ -24,6 +24,16 @@ Run:
 venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8200
 ```
 
+- **Update on a Mac** (installed as a service), from the top folder of the checkout:
+
+  ```bash
+  ./scripts/update-mac.sh            # pull main and build; the running copy is not touched
+  ./scripts/update-mac.sh --install  # then back up, stop, update, start and check it
+  ```
+
+  Nothing is recorded while OpenEye is stopped. If the new version does not start or
+  finish its database migration, the previous version and database are put back. Backups
+  are in `~/.local/share/openeye-backups`; delete old ones yourself.
 - **Auto-start service:** macOS launchd (`com.smartindustries.openeye`) / Linux
   systemd — opt in with `OPENEYE_INSTALL_SERVICE=1`.
 - **Network cameras on macOS:** the service runs as "OpenEye". Click **Allow** when
