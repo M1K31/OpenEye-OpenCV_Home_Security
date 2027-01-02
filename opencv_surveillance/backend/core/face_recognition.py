@@ -503,33 +503,45 @@ class FaceRecognitionManager:
                             if p.is_dir() and not p.name.startswith("."))
 
         result = {"people_trained": [], "photos_learned": 0, "photos_failed": 0}
+        problems = []
         for person in people:
-            photos = self._photos_on_disk(person)
-            if not photos:
-                # Deleting a person removes their encodings. Photos that are
-                # merely gone are more likely a fault than a request.
-                continue
-            before = self.trained_photos.get(person)
-            new = [path for path, (key, size) in photos.items()
-                   if (before or {}).get(key) != size]
-            kept = {key for key, _ in photos.values()}
-            if before is not None and not new and before.keys() <= kept:
-                continue
-
-            replaced = before and any(photos[path][0] in before for path in new)
-            if before is None or replaced or not before.keys() <= kept:
-                trained = self.train_person(person)
-            else:
-                trained = self.train_from_cluster_export(person, [str(p) for p in new])
-            if not trained["success"]:
-                raise RuntimeError(f"Could not train {person}: {trained['message']}")
-
-            failed = trained["photos_failed"]
-            result["photos_failed"] += failed
-            if trained["encodings_added"] or trained["encodings_skipped_redundant"]:
-                result["people_trained"].append(person)
-                result["photos_learned"] += max(len(new) - failed, 0)
+            try:
+                self._train_if_changed(person, result)
+            except Exception as e:
+                # One bad folder must not keep everybody after it from being
+                # trained, on this run and every later one.
+                logger.exception("Could not train '%s'", person)
+                problems.append(f"{person}: {e}")
+        if problems:
+            raise RuntimeError("Could not train " + "; ".join(problems))
         return result
+
+    def _train_if_changed(self, person: str, result: Dict) -> None:
+        photos = self._photos_on_disk(person)
+        if not photos:
+            # Deleting a person removes their encodings. Photos that are
+            # merely gone are more likely a fault than a request.
+            return
+        before = self.trained_photos.get(person)
+        new = [path for path, (key, size) in photos.items()
+               if (before or {}).get(key) != size]
+        kept = {key for key, _ in photos.values()}
+        if before is not None and not new and before.keys() <= kept:
+            return
+
+        replaced = before and any(photos[path][0] in before for path in new)
+        if before is None or replaced or not before.keys() <= kept:
+            trained = self.train_person(person)
+        else:
+            trained = self.train_from_cluster_export(person, [str(p) for p in new])
+        if not trained["success"]:
+            raise RuntimeError(trained["message"])
+
+        failed = trained["photos_failed"]
+        result["photos_failed"] += failed
+        if trained["encodings_added"] or trained["encodings_skipped_redundant"]:
+            result["people_trained"].append(person)
+            result["photos_learned"] += max(len(new) - failed, 0)
 
     @staticmethod
     def _photos_on_disk(person_name: str) -> Dict[Path, Tuple[str, int]]:

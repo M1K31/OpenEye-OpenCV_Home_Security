@@ -165,6 +165,33 @@ def test_a_renamed_person_is_not_encoded_again(faces, encoded):
     assert faces.saved_faces()[1] == ["Anna"]
 
 
+def test_a_person_renamed_onto_another_is_trained_again(faces, encoded):
+    photo("Ana", "1.jpg", 0)
+    photo("Anna", "2.jpg", 1)
+    retrain()
+    person_dir("Ana").joinpath("uploaded", "1.jpg").rename(
+        person_dir("Anna") / "uploaded" / "1.jpg")
+    faces.rename_person("Ana", "Anna")
+    retrain()
+    assert faces.saved_faces()[1] == ["Anna", "Anna"]
+
+
+def test_one_person_who_cannot_be_trained_does_not_stop_the_others(faces, monkeypatch):
+    photo("Ana", "1.jpg", 0)
+    photo("Ben", "1.jpg", 5)
+    real = faces.train_person
+
+    def train(name):
+        if name == "Ana":
+            raise OSError("disk fault")
+        return real(name)
+
+    monkeypatch.setattr(faces, "train_person", train)
+    with pytest.raises(RuntimeError, match="Ana: disk fault"):
+        retrain()
+    assert faces.saved_faces()[1] == ["Ben"]
+
+
 def test_a_photo_without_a_face_is_reported_and_not_tried_again(faces, encoded):
     photo("Ana", "1.jpg", "nobody")
     result = retrain()
