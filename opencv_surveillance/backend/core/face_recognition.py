@@ -115,6 +115,8 @@ DUPLICATE_DISTANCE = 0.28
 # is a true backstop rather than the thing doing the work.
 MAX_ENCODINGS_PER_PERSON = 250
 
+NOT_SAVED = "The training could not be saved to disk"
+
 
 class FaceRecognitionManager:
     """
@@ -142,8 +144,8 @@ class FaceRecognitionManager:
             self.encodings_file = str(self.faces_folder / encodings_file)
         self.known_face_encodings = []
         self.known_face_names = []
-        # Every photo training has looked at: {person: {path in their folder: size}}
-        self.trained_photos: Dict[str, Dict[str, int]] = {}
+        # Every photo training has looked at: {person: {path in their folder: version}}
+        self.trained_photos: Dict[str, Dict[str, str]] = {}
         self.face_locations = []
         self.face_names = []
         self.detection_method = "hog"  # 'hog' for CPU, 'cnn' for GPU
@@ -283,7 +285,8 @@ class FaceRecognitionManager:
                 evicted_count += self._evict_to_cap(person_name)
 
             # Save encodings to file
-            self.save_encodings()
+            if not self.save_encodings():
+                self.trained_photos = {}  # so the next scheduled training tries again
 
             if skipped_count or evicted_count:
                 logger.info(
@@ -373,6 +376,7 @@ class FaceRecognitionManager:
 
             photos = self._photos_on_disk(person_name)
             unreadable = set()
+            failed = []
             for image_file_path in photos:
                 photos_processed += 1
 
@@ -399,11 +403,13 @@ class FaceRecognitionManager:
                             logger.debug(f"Encoded face from: {image_file_path}")
                     else:
                         photos_failed += 1
+                        failed.append(photos[image_file_path][0])
                         logger.warning(f"No face found in: {image_file_path}")
 
                 except Exception as e:
                     photos_failed += 1
                     unreadable.add(image_file_path)
+                    failed.append(photos[image_file_path][0])
                     logger.error(f"Error processing {image_file_path}: {e}")
 
             self.trained_photos.pop(person_name, None)
@@ -417,7 +423,7 @@ class FaceRecognitionManager:
             encodings_evicted = self._evict_to_cap(person_name)
 
             # Save updated encodings
-            self.save_encodings()
+            saved = self._save_training(person_name)
 
             if encodings_skipped or encodings_evicted:
                 logger.info(
@@ -433,8 +439,9 @@ class FaceRecognitionManager:
             self.statistics["total_people"] = len(set(self.known_face_names))
 
             result = {
-                "success": True,
-                "message": f"Trained {encodings_added} encodings for '{person_name}'",
+                "success": saved,
+                "message": (f"Trained {encodings_added} encodings for '{person_name}'"
+                            if saved else NOT_SAVED),
                 "person_name": person_name,
                 "encodings_added": encodings_added,
                 "encodings_removed": removed_count,
@@ -442,6 +449,7 @@ class FaceRecognitionManager:
                 "encodings_evicted": encodings_evicted,
                 "photos_processed": photos_processed,
                 "photos_failed": photos_failed,
+                "failed_photos": failed,
                 "training_time": training_time
             }
 
@@ -523,8 +531,8 @@ class FaceRecognitionManager:
             # merely gone are more likely a fault than a request.
             return
         before = self.trained_photos.get(person)
-        new = [path for path, (key, size) in photos.items()
-               if (before or {}).get(key) != size]
+        new = [path for path, (key, version) in photos.items()
+               if (before or {}).get(key) != version]
         kept = {key for key, _ in photos.values()}
         if before is not None and not new and before.keys() <= kept:
             return
@@ -537,31 +545,45 @@ class FaceRecognitionManager:
         if not trained["success"]:
             raise RuntimeError(trained["message"])
 
-        failed = trained["photos_failed"]
+        # Of the changed photos only: training from scratch meets old failures again.
+        failed = sum(photos[path][0] in trained["failed_photos"] for path in new)
         result["photos_failed"] += failed
-        if trained["encodings_added"] or trained["encodings_skipped_redundant"]:
+        if (trained["encodings_added"] or trained["encodings_skipped_redundant"]
+                or trained.get("encodings_removed")):
             result["people_trained"].append(person)
-            result["photos_learned"] += max(len(new) - failed, 0)
+            result["photos_learned"] += len(new) - failed
 
     @staticmethod
-    def _photos_on_disk(person_name: str) -> Dict[Path, Tuple[str, int]]:
-        """A person's photos, each with its path in their folder and its size."""
+    def _photos_on_disk(person_name: str) -> Dict[Path, Tuple[str, str]]:
+        """
+        A person's photos, each with its path in their folder and its version: the
+        size and time of change, which tell a replaced photo without reading it.
+        """
         from backend.core.gallery import iter_images, person_dir
 
         root = person_dir(person_name)
         photos = {}
         for path in iter_images(person_name):
             try:
-                photos[path] = (path.relative_to(root).as_posix(), path.stat().st_size)
+                stat = path.stat()
+                photos[path] = (path.relative_to(root).as_posix(),
+                                f"{stat.st_size}-{stat.st_mtime_ns}")
             except FileNotFoundError:
                 continue  # removed since the folder was listed
         return photos
 
-    def _remember_photos(self, person_name: str, photos: Dict[Path, Tuple[str, int]],
+    def _remember_photos(self, person_name: str, photos: Dict[Path, Tuple[str, str]],
                          unreadable: set) -> None:
         """Note the photos just trained on. An unreadable one is tried again next time."""
         seen = self.trained_photos.setdefault(person_name, {})
         seen.update(photo for path, photo in photos.items() if path not in unreadable)
+
+    def _save_training(self, person_name: str) -> bool:
+        """Save, or leave the person to be trained again by the next scheduled run."""
+        saved = self.save_encodings()
+        if not saved:
+            self.trained_photos.pop(person_name, None)
+        return saved
 
     def _indices_for(self, person_name: str) -> list:
         return [i for i, n in enumerate(self.known_face_names) if n == person_name]
@@ -664,6 +686,12 @@ class FaceRecognitionManager:
             photos = {path: photo for path, photo in self._photos_on_disk(person_name).items()
                       if path in wanted}
             unreadable = set()
+            failed = []
+            # Encodings with no record may come from photos that are gone. Noting
+            # only these photos would hide that from the scheduled training, which
+            # otherwise trains such a person from scratch.
+            recording = (person_name in self.trained_photos
+                         or not self._indices_for(person_name))
 
             for photo_path in new_photo_paths:
                 try:
@@ -680,17 +708,20 @@ class FaceRecognitionManager:
                             encodings_added += 1
                     else:
                         photos_failed += 1
+                        failed.append(Path(photo_path))
                         logger.warning(f"No face in cluster export: {photo_path}")
                 except Exception as e:
                     photos_failed += 1
                     unreadable.add(Path(photo_path))
+                    failed.append(Path(photo_path))
                     logger.error(f"Error encoding cluster photo {photo_path}: {e}")
 
-            self._remember_photos(person_name, photos, unreadable)
+            if recording:
+                self._remember_photos(person_name, photos, unreadable)
 
             encodings_evicted = self._evict_to_cap(person_name)
 
-            self.save_encodings()
+            saved = self._save_training(person_name)
             self.statistics["total_encodings"] = len(self.known_face_encodings)
             self.statistics["total_people"] = len(set(self.known_face_names))
 
@@ -708,13 +739,15 @@ class FaceRecognitionManager:
             _training_in_progress = False
 
             result = {
-                "success": True,
+                "success": saved,
+                "message": "" if saved else NOT_SAVED,
                 "encodings_skipped_redundant": encodings_skipped,
                 "encodings_evicted": encodings_evicted,
                 "source": "cluster_export",
                 "person_name": person_name,
                 "encodings_added": encodings_added,
                 "photos_failed": photos_failed,
+                "failed_photos": [photos[path][0] for path in failed if path in photos],
                 "training_time": training_time,
             }
             logger.info(f"Cluster training complete: {result}")
@@ -725,9 +758,9 @@ class FaceRecognitionManager:
         base, _ = os.path.splitext(self.encodings_file)
         return base + ".json"
 
-    def save_encodings(self):
+    def save_encodings(self) -> bool:
         """
-        Save face encodings to a JSON file.
+        Save face encodings to a JSON file. Returns False if that failed.
 
         JSON is used instead of pickle so that loading the store can never
         execute code, even if the data directory is tampered with (audit F-13).
@@ -739,8 +772,10 @@ class FaceRecognitionManager:
                     [np.asarray(enc, dtype=np.float64).tolist()
                      for enc in self.known_face_encodings],
                     list(self.known_face_names), self.trained_photos)
+            return True
         except Exception as e:
             logger.error(f"Error saving encodings: {e}")
+            return False
 
     def _save_settings(self):
         """
@@ -761,7 +796,7 @@ class FaceRecognitionManager:
             logger.error(f"Error saving face recognition settings: {e}")
 
     def _write_encodings(self, encodings: List[List[float]], names: List[str],
-                         trained_photos: Dict[str, Dict[str, int]]):
+                         trained_photos: Dict[str, Dict[str, str]]):
         data = {
             "version": 2,
             "encodings": encodings,

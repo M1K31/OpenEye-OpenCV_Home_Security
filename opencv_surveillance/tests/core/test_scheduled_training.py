@@ -11,7 +11,9 @@ export-and-train did the same.
 import asyncio
 import contextlib
 import json
+import os
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -113,6 +115,58 @@ def test_a_removed_or_replaced_photo_is_forgotten(faces):
     retrain()
     encodings, names = faces.saved_faces()
     assert sorted((n, e[0]) for n, e in zip(names, encodings)) == [("Ana", 1), ("Ben", 7.5)]
+
+
+def test_a_photo_replaced_by_one_of_the_same_size_is_learned(faces):
+    path = photo("Ana", "1.jpg", 1)
+    os.utime(path, (1, 1))
+    retrain()
+    photo("Ana", "1.jpg", 2)
+    retrain()
+    assert [e[0] for e in faces.saved_faces()[0]] == [2]
+
+
+def test_old_failures_do_not_hide_what_was_learned(faces):
+    photo("Ana", "1.jpg", "nobody")
+    photo("Ana", "2.jpg", 0)
+    gone = photo("Ana", "3.jpg", 1)
+    retrain()
+    gone.unlink()
+    photo("Ana", "4.jpg", 2)
+    result = retrain()
+    assert (result["photos_learned"], result["photos_failed"]) == (1, 0)
+
+
+def test_losing_the_last_usable_photo_counts_as_a_change(faces):
+    photo("Ana", "1.jpg", "nobody")
+    gone = photo("Ana", "2.jpg", 0)
+    retrain()
+    gone.unlink()
+    assert retrain()["people_trained"] == ["Ana"]
+    assert faces.saved_faces()[1] == []
+
+
+@pytest.mark.parametrize("already_there", [0, 1])
+def test_training_that_could_not_be_saved_is_done_again(faces, monkeypatch, already_there):
+    if already_there:
+        photo("Ana", "0.jpg", 0)
+        retrain()
+    photo("Ana", "1.jpg", 1)
+    with monkeypatch.context() as full_disk:
+        full_disk.setattr(faces, "_write_encodings", Mock(side_effect=OSError("disk full")))
+        with pytest.raises(RuntimeError, match="Ana: .*could not be saved"):
+            retrain()
+    assert retrain()["people_trained"] == ["Ana"]
+    assert len(faces.saved_faces()[1]) == 1 + already_there
+
+
+def test_a_cluster_export_does_not_hide_photos_deleted_before_updating(faces):
+    """Encodings without a record: the scheduled run must start that person over."""
+    faces.known_face_names = ["Ana"]
+    faces.known_face_encodings = [np.ones(128) * 9]
+    faces.train_from_cluster_export("Ana", [str(photo("Ana", "1.jpg", 0))])
+    retrain()
+    assert [e[0] for e in faces.saved_faces()[0]] == [0]
 
 
 def test_what_was_learned_is_remembered_after_a_restart(faces, encoded):
