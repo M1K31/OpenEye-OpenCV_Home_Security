@@ -31,6 +31,7 @@ class TestRenamingEncodings:
         m = fr.FaceRecognitionManager.__new__(fr.FaceRecognitionManager)
         m.known_face_encodings = [np.zeros(128) for _ in range(5)]
         m.known_face_names = ["unknown1"] * 3 + ["Yala"] * 2
+        m.trained_photos = {}
         m.statistics = {}
         m.save_encodings = lambda: None
         return m

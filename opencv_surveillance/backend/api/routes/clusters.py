@@ -831,8 +831,9 @@ async def export_cluster_and_train(
         cluster.is_identified = True
         db.commit()
 
-        # Reload face encodings to include new faces
-        await asyncio.to_thread(face_manager.load_encodings)
+        trained = await asyncio.to_thread(
+            face_manager.train_changed_people, [export_result["person_name"]])
+        retrained = bool(trained["people_trained"])
 
         # Trigger retroactive search in background
         from backend.core.scheduled_tasks import get_scheduled_tasks_manager, TaskType
@@ -848,9 +849,9 @@ async def export_cluster_and_train(
             "cluster_id": cluster_id,
             "person_name": cluster.label,
             "faces_exported": exported_count,
-            "model_retrained": True,
+            "model_retrained": retrained,
             "retroactive_search_scheduled": True,
-            "message": f"Exported {exported_count} faces for '{cluster.label}'. Model retrained. Retroactive search scheduled."
+            "message": f"Exported {exported_count} faces for '{cluster.label}'. {'Model retrained.' if retrained else 'No new faces to learn from.'} Retroactive search scheduled."
         }
 
     except HTTPException:

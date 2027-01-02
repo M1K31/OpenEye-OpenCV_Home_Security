@@ -164,8 +164,7 @@ class ScheduledTasksManager:
             enabled=False,  # Disabled by default
             schedule_time=time(3, 0),  # 3:00 AM
             config={
-                "min_new_faces": 5,  # Minimum new face images to trigger retrain
-                "include_clusters": True,  # Include faces from identified clusters
+                "include_clusters": True,  # Include new camera photos of confirmed people
                 "retroactive_search": True  # Run retroactive search after training
             }
         )
@@ -257,7 +256,7 @@ class ScheduledTasksManager:
                 pass
 
         # Save settings before stopping
-        await self._save_settings()
+        await self.save_settings()
         logger.info("Scheduled tasks manager stopped")
 
     async def _scheduler_loop(self):
@@ -317,49 +316,42 @@ class ScheduledTasksManager:
                 logger.error(f"Task {task.task_type.value} failed: {e}")
 
             # Save settings after each task
-            await self._save_settings()
+            await self.save_settings()
 
     async def _run_model_retrain(self, config: Dict[str, Any]) -> Dict[str, Any]:
-        """Run face recognition model retraining"""
-        from backend.core.face_recognition import get_face_manager
-
+        """Learn from photos added or removed since the last training, off the event loop."""
+        trained = await asyncio.to_thread(
+            self._learn_new_photos, config.get("include_clusters", True))
         result = {
-            "new_faces_added": 0,
-            "model_trained": False,
+            **trained,
+            "model_trained": bool(trained["people_trained"]),
             "retroactive_search_done": False,
-            "events_updated": 0
+            "events_updated": 0,
         }
 
-        with get_db_context() as db:
-            # Check if there are enough new faces to warrant retraining
-            min_new_faces = config.get("min_new_faces", 5)
-
-            # Count new face images in the faces directory
-            face_manager = get_face_manager()
-            current_encodings = len(face_manager.known_face_encodings)
-
-            # Reload to check for new faces
-            await asyncio.to_thread(face_manager.load_encodings)
-            new_encodings = len(face_manager.known_face_encodings)
-            new_faces_count = new_encodings - current_encodings
-
-            result["new_faces_added"] = new_faces_count
-
-            if new_faces_count >= min_new_faces or new_faces_count > 0:
-                # Training happens during load_encodings
-                result["model_trained"] = True
-                logger.info(f"Model retrained with {new_faces_count} new face(s)")
-
-                # Run retroactive search if configured
-                if config.get("retroactive_search", True):
-                    search_result = await self.search_past_faces({
-                        "hours_back": 168,  # 1 week
-                        "max_events": 5000
-                    })
-                    result["retroactive_search_done"] = True
-                    result["events_updated"] = search_result.get("events_updated", 0)
+        # Searched even if nothing was learned just now: photos uploaded since
+        # the last run were trained at once, but nobody searched for them.
+        if config.get("retroactive_search", True):
+            search_result = await self.search_past_faces({
+                "hours_back": 168,  # 1 week
+                "max_events": 5000
+            })
+            result["retroactive_search_done"] = True
+            result["events_updated"] = search_result["events_updated"]
 
         return result
+
+    @staticmethod
+    def _learn_new_photos(include_clusters: bool) -> Dict[str, Any]:
+        from backend.core.face_clustering import clustering_run
+        from backend.core.person_reassignment import refresh_confirmed_people
+
+        if include_clusters:
+            # Camera photos of confirmed people, which grouping normally brings
+            # in. It may be switched off or not have run since.
+            with clustering_run(wait=True), get_db_context() as db:
+                refresh_confirmed_people(db, retrain=False)
+        return get_face_manager().train_changed_people()
 
     async def search_past_faces(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """Name past unknown faces after people who are known now, off the event loop."""
@@ -622,7 +614,7 @@ class ScheduledTasksManager:
         except Exception as e:
             logger.warning(f"Could not load scheduled tasks settings: {e}")
 
-    async def _save_settings(self):
+    async def save_settings(self):
         """Save task settings to database"""
         try:
             with get_db_context() as db:

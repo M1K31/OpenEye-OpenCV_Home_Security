@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rename a person from the People page. Their detections, clusters, training, automations and linked account follow.
 
 ### Fixed
+- "Model Retraining", "Train Model & Search Past Events" and a cluster's export-and-train never trained: they reloaded what was already saved and reported success. They now learn from photos added, replaced or removed since the last training, and say how many. Only those photos are encoded, except that somebody who lost a photo is trained again from all of theirs. The first run after updating trains everybody once.
+- The nightly training also searches past events when photos were trained as they were uploaded, and brings in new camera photos of confirmed people. Without face recognition installed it fails instead of reporting success.
+- Training on many photos showed an error after 90 seconds while it was still running.
+- Turning a scheduled task on or off was lost if the app was killed before the next task ran.
+- Training one person skipped their .webp photos.
 - `reset_admin_password.py` and `create_admin_user.py` could change a different database from the one the server uses and still report success. Both now load the server's configuration, print the database they opened, apply the password rules, and end the account's sessions. The `admin123` default password is gone.
 - Creating a user from the Users page discarded the role, display name and face profile, so every new account was a viewer.
 - People created by splitting a cluster never appeared on the People page: the faces were renamed, but no person, photos or training were made. The clusters and the People list now also refresh after a split.
